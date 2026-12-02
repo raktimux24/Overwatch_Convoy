@@ -159,6 +159,8 @@ export class EnemyManager {
   private atgmCooldown = 14.0;
   private squadCooldown = 10.0;
   private spawnedRoadblocks = new Set<number>();
+  private totalVehiclesSpawned = 0;
+  private totalSpottersSpawned = 0;
   private lastCameraPos = new THREE.Vector3();
   private convoyBlockedSpeedFactor = 1.0;
 
@@ -213,6 +215,13 @@ export class EnemyManager {
     this.activeRifle = rifle;
   }
 
+  getSpawnStats(): { totalVehicles: number; totalSpotters: number } {
+    return {
+      totalVehicles: this.totalVehiclesSpawned,
+      totalSpotters: this.totalSpottersSpawned,
+    };
+  }
+
   private spawnAllRoadblocks(): void {
     const rbDistances = getRoadblockDistancesForScenario(this.scenario);
     for (let i = 0; i < rbDistances.length; i++) {
@@ -233,6 +242,7 @@ export class EnemyManager {
   }
 
   private spawnRoadblockRig(dist: number, chicane = false): void {
+    this.totalVehiclesSpawned++;
     const id = `enemy_roadblock_${this.nextId++}`;
     const handle = chicane ? createBarricadeChicaneMesh(id) : createRoadblockRigMesh(id);
     const pos = this.highway.getPointAt(dist).clone();
@@ -296,6 +306,7 @@ export class EnemyManager {
       const dist = THREE.MathUtils.clamp(centerDist + i * 9 - (count - 1) * 4.5, 120, maxDist);
       const laneOffset = side * (halfRoad + 1.85);
       const id = `enemy_soldier_${this.nextId++}`;
+      this.totalSpottersSpawned++;
       const handle = createRoadsideSoldierMesh(id);
       const pos = this.computeHighwayPosition(dist, laneOffset);
 
@@ -350,6 +361,7 @@ export class EnemyManager {
    * a car-eliminating (yet mid-air shootable!) ATGM missile.
    */
   spawnAtgmLauncher(convoyDist: number): void {
+    this.totalSpottersSpawned++;
     const id = `enemy_atgm_${this.nextId++}`;
     const handle = createMissileLauncherMesh(id);
     const side: -1 | 1 = Math.random() > 0.5 ? 1 : -1;
@@ -404,6 +416,7 @@ export class EnemyManager {
   }
 
   spawnTechnical(convoyDist: number, laneOffset?: number): void {
+    this.totalVehiclesSpawned++;
     const id = `enemy_tech_${this.nextId++}`;
     const handle = createDuneTechnicalMesh(id);
     const halfRoad = this.highway.getRoadWidth() * 0.5;
@@ -460,6 +473,7 @@ export class EnemyManager {
   }
 
   spawnInterceptor(convoyDist: number): void {
+    this.totalVehiclesSpawned++;
     const id = `enemy_rammer_${this.nextId++}`;
     const handle = createInterceptorMesh(id);
     const side: -1 | 1 = Math.random() > 0.5 ? 1 : -1;
@@ -517,6 +531,7 @@ export class EnemyManager {
   }
 
   spawnRpgSpotter(convoyDist: number, forcedSide?: -1 | 1): void {
+    this.totalSpottersSpawned++;
     const id = `enemy_spotter_${this.nextId++}`;
     const handle = createRpgSpotterMesh(id);
     const side: -1 | 1 = forcedSide ?? (Math.random() > 0.5 ? 1 : -1);
@@ -1862,6 +1877,8 @@ export class EnemyManager {
     this.squadCooldown = 8.5;
     this.thermalActive = false;
     this.convoyBlockedSpeedFactor = 1.0;
+    this.totalVehiclesSpawned = 0;
+    this.totalSpottersSpawned = 0;
     this.spawnedRoadblocks.clear();
     this.spawnAllRoadblocks();
   }

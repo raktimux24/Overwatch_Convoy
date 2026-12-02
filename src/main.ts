@@ -446,12 +446,16 @@ function bootstrap(): void {
       : 0;
     const finalScore = score + survivalBonus;
 
+    const spawnStats = enemies.getSpawnStats();
+
     const stats: MissionStats = {
       shotsFired,
       shotsHit,
       weakPointKills,
       vehiclesDestroyed,
       spottersEliminated,
+      totalVehicles: spawnStats.totalVehicles,
+      totalSpotters: spawnStats.totalSpotters,
       convoySurvived,
       totalConvoy: statuses.length,
       score,

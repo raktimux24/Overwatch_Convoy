@@ -128,6 +128,8 @@ export interface MissionStats {
   weakPointKills: number;
   vehiclesDestroyed: number;
   spottersEliminated: number;
+  totalVehicles?: number;
+  totalSpotters?: number;
   convoySurvived: number;
   totalConvoy: number;
   score: number;

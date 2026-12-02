@@ -579,10 +579,14 @@ export class MenuController {
       ? `${stats.convoySurvived} of ${stats.totalConvoy} armored vehicles reached the extraction point in ${sc.subtitle}.`
       : `All allied convoy vehicles were lost in ${sc.subtitle}. Adjust loadout and prioritize RPG spotters.`;
 
+    const totalKills = Math.max(stats.weakPointKills, stats.vehiclesDestroyed + stats.spottersEliminated);
+    const totalVehicles = Math.max(stats.vehiclesDestroyed, stats.totalVehicles ?? stats.vehiclesDestroyed);
+    const totalSpotters = Math.max(stats.spottersEliminated, stats.totalSpotters ?? stats.spottersEliminated);
+
     this.statAccuracyEl.textContent = `${accuracy}% (${stats.shotsHit}/${stats.shotsFired})`;
-    this.statWeakpointEl.textContent = String(stats.weakPointKills);
-    this.statVehiclesEl.textContent = String(stats.vehiclesDestroyed);
-    this.statSpottersEl.textContent = String(stats.spottersEliminated);
+    this.statWeakpointEl.textContent = `${stats.weakPointKills} / ${totalKills}`;
+    this.statVehiclesEl.textContent = `${stats.vehiclesDestroyed} / ${totalVehicles}`;
+    this.statSpottersEl.textContent = `${stats.spottersEliminated} / ${totalSpotters}`;
     this.statConvoyEl.textContent = `${stats.convoySurvived} / ${stats.totalConvoy}`;
     this.statBonusEl.textContent = `+${Math.round(stats.survivalBonus).toLocaleString()}`;
     this.finalScoreEl.textContent = Math.round(stats.finalScore).toLocaleString();

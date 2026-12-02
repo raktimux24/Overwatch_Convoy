@@ -1,0 +1,1645 @@
+/* ==========================================================================
+   OVERWATCH: CONVOY — Tactical Telemetry HUD, Mil-Dot Scope & Menus
+   ========================================================================== */
+
+:root {
+  --ow-amber: #f5a623;
+  --ow-amber-dim: rgba(245, 166, 35, 0.35);
+  --ow-amber-glow: rgba(245, 166, 35, 0.65);
+  --ow-crimson: #ff3b30;
+  --ow-crimson-glow: rgba(255, 59, 48, 0.65);
+  --ow-green: #34d399;
+  --ow-green-glow: rgba(52, 211, 153, 0.55);
+  --ow-cyan: #38bdf8;
+  --ow-cyan-glow: rgba(56, 189, 248, 0.6);
+  --ow-slate: rgba(11, 18, 24, 0.8);
+  --ow-slate-strong: rgba(8, 13, 18, 0.92);
+  --ow-border: rgba(245, 166, 35, 0.28);
+  --ow-border-subtle: rgba(255, 255, 255, 0.12);
+  --ow-text: #eef3f7;
+  --ow-text-dim: rgba(238, 243, 247, 0.62);
+  --ow-font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', monospace;
+  --ow-font-display: 'DIN Condensed', 'Arial Narrow', 'Roboto Condensed', ui-sans-serif, system-ui, sans-serif;
+}
+
+/* ---------- Root HUD Layers ---------- */
+.ow-hud-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  font-family: var(--ow-font-mono);
+  color: var(--ow-text);
+  z-index: 20;
+  opacity: 0;
+  transition: opacity 0.22s ease;
+}
+
+.ow-hud-layer.is-visible {
+  opacity: 1;
+}
+
+/* ---------- Thermal & Time-Dilation Screen Overlays ---------- */
+.ow-thermal-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 12;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  background:
+    radial-gradient(circle at center, rgba(14, 165, 233, 0.05) 35%, rgba(8, 47, 73, 0.42) 100%),
+    repeating-linear-gradient(
+      0deg,
+      rgba(56, 189, 248, 0.06) 0px,
+      rgba(56, 189, 248, 0.06) 1px,
+      transparent 1px,
+      transparent 4px
+    );
+  mix-blend-mode: screen;
+}
+
+.ow-thermal-overlay.is-active {
+  opacity: 1;
+}
+
+.ow-thermal-badge {
+  position: absolute;
+  top: 136px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 12px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  color: #bae6fd;
+  background: rgba(8, 47, 73, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.6);
+  text-shadow: 0 0 8px var(--ow-cyan-glow);
+}
+
+.ow-dilation-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 13;
+  opacity: 0;
+  transition: opacity 0.14s ease-out;
+  box-shadow: inset 0 0 120px 30px rgba(245, 166, 35, 0.26);
+}
+
+.ow-dilation-overlay.is-active {
+  opacity: 1;
+}
+
+/* ---------- Breath-Hold Vignette ---------- */
+.ow-breath-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 14;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+  background: radial-gradient(circle at center, transparent 48%, rgba(56, 189, 248, 0.22) 100%);
+}
+
+.ow-breath-vignette.is-holding {
+  opacity: 1;
+  animation: ow-breath-pulse 1.15s ease-in-out infinite;
+}
+
+.ow-breath-vignette.is-exhausted {
+  opacity: 1;
+  background: radial-gradient(circle at center, transparent 42%, rgba(255, 59, 48, 0.34) 100%);
+  animation: ow-exhausted-pulse 0.65s ease-in-out infinite;
+}
+
+@keyframes ow-breath-pulse {
+  0%, 100% { opacity: 0.65; }
+  50% { opacity: 1; }
+}
+
+@keyframes ow-exhausted-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.95; }
+}
+
+/* ---------- Translucent Tactical Glass Panels ---------- */
+.ow-panel {
+  background: var(--ow-slate);
+  border: 1px solid var(--ow-border);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  position: relative;
+}
+
+.ow-panel::before,
+.ow-panel::after {
+  content: '';
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-color: var(--ow-amber);
+  border-style: solid;
+  pointer-events: none;
+}
+
+.ow-panel::before {
+  top: -1px;
+  left: -1px;
+  border-width: 2px 0 0 2px;
+}
+
+.ow-panel::after {
+  bottom: -1px;
+  right: -1px;
+  border-width: 0 2px 2px 0;
+}
+
+/* ---------- Top Center: Convoy Distance + Allied Vehicle Integrity ---------- */
+.ow-hud-top-center {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-width: 440px;
+  max-width: 560px;
+  padding: 10px 16px 12px;
+}
+
+.ow-distance-header {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ow-text-dim);
+}
+
+.ow-op-badge {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--ow-amber);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.ow-distance-value {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ow-amber);
+  letter-spacing: 0.08em;
+}
+
+.ow-progress-track {
+  width: 100%;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(245, 166, 35, 0.25);
+  position: relative;
+  overflow: hidden;
+}
+
+.ow-progress-fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: linear-gradient(90deg, #d97706 0%, var(--ow-amber) 75%, #fde68a 100%);
+  box-shadow: 0 0 10px var(--ow-amber-glow);
+  will-change: transform;
+}
+
+.ow-convoy-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.ow-convoy-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  transition: border-color 0.2s ease, opacity 0.2s ease;
+}
+
+.ow-convoy-card.status-ok {
+  border-color: rgba(52, 211, 153, 0.35);
+}
+
+.ow-convoy-card.status-warn {
+  border-color: rgba(245, 166, 35, 0.55);
+}
+
+.ow-convoy-card.status-crit {
+  border-color: rgba(255, 59, 48, 0.75);
+  box-shadow: inset 0 0 10px rgba(255, 59, 48, 0.16);
+}
+
+.ow-convoy-card.status-dead {
+  opacity: 0.42;
+  border-color: rgba(255, 59, 48, 0.3);
+}
+
+.ow-convoy-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ow-convoy-icon-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ow-convoy-svg {
+  width: 18px;
+  height: 12px;
+  fill: currentColor;
+}
+
+.ow-convoy-card.status-ok .ow-convoy-svg { color: var(--ow-green); }
+.ow-convoy-card.status-warn .ow-convoy-svg { color: var(--ow-amber); }
+.ow-convoy-card.status-crit .ow-convoy-svg { color: var(--ow-crimson); }
+.ow-convoy-card.status-dead .ow-convoy-svg { color: #64748b; }
+
+.ow-convoy-name {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.ow-convoy-pct {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ow-text-dim);
+}
+
+.ow-hp-track {
+  width: 100%;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.ow-hp-fill {
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  transform: scaleX(1);
+  background: var(--ow-green);
+  will-change: transform;
+}
+
+.ow-convoy-card.status-warn .ow-hp-fill { background: var(--ow-amber); }
+.ow-convoy-card.status-crit .ow-hp-fill { background: var(--ow-crimson); }
+.ow-convoy-card.status-dead .ow-hp-fill { background: #475569; }
+
+/* ---------- Top Right: Score, Combo, Veteran Badge, FPS ---------- */
+.ow-hud-top-right {
+  position: absolute;
+  top: 16px;
+  right: 18px;
+  min-width: 196px;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  text-align: right;
+}
+
+.ow-score-label {
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: var(--ow-text-dim);
+  text-transform: uppercase;
+}
+
+.ow-score-value {
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: 0.04em;
+  color: var(--ow-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.ow-combo-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.ow-combo-pill {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 2px 7px;
+  color: #0b1218;
+  background: var(--ow-amber);
+  box-shadow: 0 0 10px var(--ow-amber-glow);
+}
+
+.ow-combo-pill.is-base {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--ow-text-dim);
+  box-shadow: none;
+}
+
+.ow-veteran-badge {
+  display: none;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  padding: 2px 6px;
+  color: var(--ow-crimson);
+  border: 1px solid rgba(255, 59, 48, 0.65);
+  background: rgba(255, 59, 48, 0.14);
+}
+
+.ow-veteran-badge.is-visible {
+  display: inline-block;
+}
+
+.ow-fps-readout {
+  font-size: 10px;
+  color: var(--ow-text-dim);
+  letter-spacing: 0.1em;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Bottom Right: Ammo Magazine & Thermal Pulse ---------- */
+.ow-hud-bottom-right {
+  position: absolute;
+  bottom: 18px;
+  right: 18px;
+  min-width: 264px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ow-ammo-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.ow-ammo-title {
+  font-size: 10px;
+  letter-spacing: 0.15em;
+  color: var(--ow-text-dim);
+  text-transform: uppercase;
+}
+
+.ow-ammo-count {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  font-variant-numeric: tabular-nums;
+}
+
+.ow-ammo-count.is-low {
+  color: var(--ow-crimson);
+}
+
+.ow-casings-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 6px;
+  height: 36px;
+  padding: 2px 4px;
+}
+
+.ow-casings-row.is-compact {
+  gap: 3px;
+  height: 30px;
+}
+
+.ow-casing-slot {
+  width: 14px;
+  height: 34px;
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.ow-casings-row.is-compact .ow-casing-slot {
+  width: 11px;
+  height: 28px;
+}
+
+.ow-casing-slot svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.ow-casing-slot.is-spent {
+  opacity: 0.18;
+  transform: translateY(3px);
+}
+
+.ow-weapon-status {
+  min-height: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ow-weapon-state-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ow-green);
+}
+
+.ow-weapon-state-label.is-bolt {
+  color: var(--ow-amber);
+}
+
+.ow-weapon-state-label.is-reload {
+  color: var(--ow-crimson);
+}
+
+.ow-reload-track {
+  width: 100%;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.ow-reload-track.is-visible {
+  opacity: 1;
+}
+
+.ow-reload-fill {
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: var(--ow-amber);
+  will-change: transform;
+}
+
+/* Thermal Pulse Bar */
+.ow-thermal-section {
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ow-thermal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  white-space: nowrap;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.ow-key-cap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #0b1218;
+  background: var(--ow-amber);
+  margin-right: 6px;
+}
+
+.ow-thermal-status {
+  font-weight: 700;
+  color: var(--ow-green);
+}
+
+.ow-thermal-status.is-active {
+  color: var(--ow-cyan);
+}
+
+.ow-thermal-status.is-cooldown {
+  color: var(--ow-text-dim);
+}
+
+.ow-thermal-track {
+  width: 100%;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.ow-thermal-fill {
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  transform: scaleX(1);
+  background: var(--ow-green);
+  will-change: transform;
+}
+
+.ow-thermal-fill.is-active {
+  background: var(--ow-cyan);
+  box-shadow: 0 0 8px var(--ow-cyan-glow);
+}
+
+.ow-thermal-fill.is-cooldown {
+  background: var(--ow-amber);
+}
+
+/* ---------- Unscoped Center Tactical Reticle + Chamber/Reload Ring ---------- */
+.ow-unscoped-reticle {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: 52px;
+  height: 52px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  opacity: 0.92;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.ow-unscoped-reticle.is-hidden {
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.85);
+}
+
+.ow-unscoped-ring-bg {
+  fill: none;
+  stroke: rgba(238, 243, 247, 0.14);
+  stroke-width: 2;
+}
+
+.ow-unscoped-ring-progress {
+  fill: none;
+  stroke: var(--ow-green);
+  stroke-width: 2.4;
+  stroke-linecap: butt;
+  transition: stroke 0.12s ease;
+}
+
+.ow-unscoped-reticle.is-bolt .ow-unscoped-ring-progress {
+  stroke: var(--ow-amber);
+}
+
+.ow-unscoped-reticle.is-reload .ow-unscoped-ring-progress {
+  stroke: var(--ow-crimson);
+}
+
+/* ---------- Bottom-Left: Tactical Controls Quick-Bar ---------- */
+.ow-controls-quickbar {
+  position: absolute;
+  bottom: 18px;
+  left: 18px;
+  padding: 8px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  max-width: min(640px, calc(100vw - 320px));
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ow-text-dim);
+}
+
+.ow-qbar-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 5px;
+  border: 1px solid transparent;
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+  white-space: nowrap;
+}
+
+.ow-qbar-key {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  font-size: 9px;
+  font-weight: 800;
+  color: var(--ow-amber);
+  background: rgba(245, 166, 35, 0.14);
+  border: 1px solid rgba(245, 166, 35, 0.42);
+}
+
+.ow-qbar-item.is-active {
+  color: var(--ow-text);
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.5);
+}
+
+.ow-qbar-item.is-active .ow-qbar-key {
+  color: #0b1218;
+  background: var(--ow-cyan);
+  border-color: var(--ow-cyan);
+}
+
+.ow-qbar-item.is-warn {
+  color: #fecaca;
+  background: rgba(255, 59, 48, 0.16);
+  border-color: rgba(255, 59, 48, 0.55);
+}
+
+.ow-qbar-item.is-warn .ow-qbar-key {
+  color: #0b1218;
+  background: var(--ow-crimson);
+  border-color: var(--ow-crimson);
+}
+
+/* ---------- Non-Intrusive Pointer Lock Hint Pill ---------- */
+.ow-pointer-pill {
+  position: fixed;
+  bottom: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 14px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--ow-amber);
+  background: rgba(11, 18, 24, 0.78);
+  border: 1px solid rgba(245, 166, 35, 0.45);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+  z-index: 28;
+  white-space: nowrap;
+}
+
+.ow-pointer-pill.is-visible {
+  opacity: 0.92;
+}
+
+/* ---------- Center Hit-Marker (Chassis / Weakpoint Double-X / Kill Burst) ---------- */
+.ow-hitmarker {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: 56px;
+  height: 56px;
+  transform: translate(-50%, -50%) scale(0.7);
+  pointer-events: none;
+  opacity: 0;
+  z-index: 35;
+}
+
+.ow-hitmarker .hm-inner {
+  stroke: #ffffff;
+  stroke-width: 2.5;
+  stroke-linecap: square;
+}
+
+.ow-hitmarker .hm-outer,
+.ow-hitmarker .hm-burst {
+  opacity: 0;
+}
+
+/* Tier 1: Chassis Hit — crisp white angled X + scale-pop */
+.ow-hitmarker.is-flash-chassis {
+  animation: ow-hit-chassis 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.ow-hitmarker.is-flash-chassis .hm-inner {
+  stroke: #ffffff;
+  stroke-width: 2.6;
+  filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.75));
+}
+
+/* Tier 2: Weak-Point Hit — bright amber/crimson double-X flash */
+.ow-hitmarker.is-flash-weakpoint {
+  animation: ow-hit-weakpoint 0.36s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.ow-hitmarker.is-flash-weakpoint .hm-inner {
+  stroke: var(--ow-crimson);
+  stroke-width: 3;
+  filter: drop-shadow(0 0 6px var(--ow-crimson-glow));
+}
+
+.ow-hitmarker.is-flash-weakpoint .hm-outer {
+  opacity: 1;
+  stroke: var(--ow-amber);
+  stroke-width: 2.2;
+  stroke-linecap: square;
+  filter: drop-shadow(0 0 6px var(--ow-amber-glow));
+}
+
+/* Tier 3: Kill / Vehicle Destroyed — bold crimson/gold X burst */
+.ow-hitmarker.is-flash-kill {
+  animation: ow-hit-kill 0.48s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.ow-hitmarker.is-flash-kill .hm-inner {
+  stroke: var(--ow-crimson);
+  stroke-width: 3.4;
+  filter: drop-shadow(0 0 9px var(--ow-crimson-glow));
+}
+
+.ow-hitmarker.is-flash-kill .hm-outer {
+  opacity: 1;
+  stroke: #fbbf24;
+  stroke-width: 2.6;
+  stroke-linecap: square;
+  filter: drop-shadow(0 0 10px var(--ow-amber-glow));
+}
+
+.ow-hitmarker.is-flash-kill .hm-burst {
+  opacity: 1;
+  stroke: #fbbf24;
+  stroke-width: 1.8;
+  fill: none;
+  filter: drop-shadow(0 0 8px var(--ow-amber-glow));
+}
+
+@keyframes ow-hit-chassis {
+  0% { opacity: 1; transform: translate(-50%, -50%) scale(1.18); }
+  35% { opacity: 1; transform: translate(-50%, -50%) scale(0.98); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(0.86); }
+}
+
+@keyframes ow-hit-weakpoint {
+  0% { opacity: 1; transform: translate(-50%, -50%) scale(1.36); }
+  40% { opacity: 1; transform: translate(-50%, -50%) scale(1.02); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(0.92); }
+}
+
+@keyframes ow-hit-kill {
+  0% { opacity: 1; transform: translate(-50%, -50%) scale(1.52) rotate(6deg); }
+  30% { opacity: 1; transform: translate(-50%, -50%) scale(1.08) rotate(0deg); }
+  65% { opacity: 0.95; transform: translate(-50%, -50%) scale(1.04) rotate(0deg); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(0.94) rotate(0deg); }
+}
+
+/* Brief screen-edge tactical confirmation flash on vehicle kill */
+.ow-kill-edge-flash {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 34;
+  opacity: 0;
+  box-shadow:
+    inset 0 0 90px 18px rgba(255, 59, 48, 0.34),
+    inset 0 0 36px 6px rgba(245, 166, 35, 0.32);
+}
+
+.ow-kill-edge-flash.is-flashing {
+  animation: ow-kill-edge 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes ow-kill-edge {
+  0% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.ow-callout-stack {
+  position: fixed;
+  top: calc(50% + 42px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  pointer-events: none;
+  z-index: 36;
+}
+
+.ow-callout-item {
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  background: rgba(11, 18, 24, 0.88);
+  border-left: 3px solid var(--ow-amber);
+  color: var(--ow-text);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  animation: ow-callout-rise 1.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.ow-callout-item.is-weakpoint {
+  border-left: 3px solid var(--ow-amber);
+  border-right: 3px solid var(--ow-crimson);
+  color: #fde68a;
+  text-shadow: 0 0 8px var(--ow-amber-glow);
+}
+
+.ow-callout-item.is-kill {
+  padding: 6px 16px;
+  font-size: 13px;
+  letter-spacing: 0.18em;
+  background: linear-gradient(90deg, rgba(127, 29, 29, 0.92), rgba(18, 24, 32, 0.94), rgba(120, 53, 15, 0.92));
+  border: 1px solid rgba(251, 191, 36, 0.78);
+  border-left: 4px solid var(--ow-crimson);
+  border-right: 4px solid var(--ow-amber);
+  color: #ffffff;
+  box-shadow: 0 0 20px rgba(255, 59, 48, 0.42), 0 6px 18px rgba(0, 0, 0, 0.55);
+  text-shadow: 0 0 10px var(--ow-crimson-glow);
+  animation: ow-kill-banner-rise 1.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.ow-callout-points {
+  color: #fbbf24;
+  margin-left: 8px;
+}
+
+@keyframes ow-callout-rise {
+  0% { opacity: 0; transform: translateY(10px) scale(0.94); }
+  14% { opacity: 1; transform: translateY(0) scale(1.03); }
+  26% { opacity: 1; transform: translateY(-2px) scale(1); }
+  75% { opacity: 1; transform: translateY(-10px) scale(1); }
+  100% { opacity: 0; transform: translateY(-22px) scale(0.98); }
+}
+
+@keyframes ow-kill-banner-rise {
+  0% { opacity: 0; transform: translateY(12px) scale(0.88); }
+  12% { opacity: 1; transform: translateY(0) scale(1.06); }
+  24% { opacity: 1; transform: translateY(-2px) scale(1); }
+  78% { opacity: 1; transform: translateY(-10px) scale(1); }
+  100% { opacity: 0; transform: translateY(-24px) scale(0.98); }
+}
+
+/* ---------- Threat Warning Directional Chevrons ---------- */
+.ow-threat-ring {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  z-index: 25;
+}
+
+.ow-threat-chevron {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 28px;
+  height: 28px;
+  margin-left: -14px;
+  margin-top: -14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ow-crimson);
+  filter: drop-shadow(0 0 8px var(--ow-crimson-glow));
+  animation: ow-threat-pulse 0.55s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.ow-threat-chevron.is-rammer {
+  color: var(--ow-amber);
+  filter: drop-shadow(0 0 8px var(--ow-amber-glow));
+}
+
+.ow-threat-banner {
+  position: fixed;
+  top: 108px;
+  right: 18px;
+  padding: 5px 10px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: #fecaca;
+  background: rgba(127, 29, 29, 0.82);
+  border: 1px solid var(--ow-crimson);
+  box-shadow: 0 0 14px rgba(255, 59, 48, 0.35);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  pointer-events: none;
+  z-index: 26;
+}
+
+.ow-threat-banner.is-active {
+  opacity: 1;
+  animation: ow-threat-pulse 0.55s ease-in-out infinite;
+}
+
+@keyframes ow-threat-pulse {
+  0%, 100% { opacity: 0.48; }
+  50% { opacity: 1; }
+}
+
+/* ==========================================================================
+   SVG MIL-DOT SCOPE OVERLAY
+   ========================================================================== */
+.ow-scope-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 15;
+  opacity: 0;
+  transform: scale(1.06);
+  transition: opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1), transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+.ow-scope-root.is-active {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.ow-scope-shake {
+  position: absolute;
+  inset: 0;
+  will-change: transform;
+}
+
+.ow-scope-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.ow-scope-zoom-steps {
+  position: fixed;
+  top: 50%;
+  left: calc(50% + 168px);
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ow-scope-zoom-pill {
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-align: center;
+  color: rgba(238, 243, 247, 0.42);
+  background: rgba(11, 18, 24, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  transition: color 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.ow-scope-zoom-pill.is-active {
+  color: #0b1218;
+  background: var(--ow-amber);
+  border-color: var(--ow-amber);
+  box-shadow: 0 0 12px var(--ow-amber-glow);
+}
+
+.ow-scope-chamber-status {
+  position: fixed;
+  top: calc(50% + 174px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 140px;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+.ow-scope-chamber-status.is-visible {
+  opacity: 1;
+}
+
+.ow-scope-chamber-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  color: var(--ow-amber);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
+}
+
+.ow-scope-chamber-status.is-reload .ow-scope-chamber-label {
+  color: var(--ow-crimson);
+}
+
+.ow-scope-chamber-track {
+  width: 140px;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.ow-scope-chamber-fill {
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: var(--ow-amber);
+  will-change: transform;
+}
+
+.ow-scope-chamber-status.is-reload .ow-scope-chamber-fill {
+  background: var(--ow-crimson);
+}
+
+/* Night-Ops Low-Light Optic Clarity Mode (OP-03 Nightfall Corridor) */
+.ow-scope-nvg-badge {
+  position: fixed;
+  top: calc(50% - 178px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 10px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  color: #7dd3fc;
+  background: rgba(8, 47, 73, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.6);
+  text-shadow: 0 0 8px var(--ow-cyan-glow);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+  white-space: nowrap;
+}
+
+.ow-scope-root.is-night-optic .ow-scope-nvg-badge {
+  opacity: 1;
+}
+
+.ow-scope-nvg-layer {
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.ow-scope-root.is-night-optic .ow-scope-nvg-layer {
+  opacity: 1;
+}
+
+.ow-scope-rangefinder {
+  position: fixed;
+  top: calc(50% - 34px);
+  left: calc(50% + 34px);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--ow-green);
+  text-shadow: 0 0 8px rgba(52, 211, 153, 0.45), 0 1px 2px rgba(0, 0, 0, 0.9);
+  font-variant-numeric: tabular-nums;
+}
+
+.ow-scope-breath-label {
+  position: fixed;
+  top: calc(50% + 146px);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ow-text-dim);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
+.ow-scope-breath-label.is-holding {
+  color: var(--ow-cyan);
+}
+
+.ow-scope-breath-label.is-exhausted {
+  color: var(--ow-crimson);
+}
+
+/* Standard Mode Ghost Lead Pip */
+.ow-lead-pip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 26px;
+  height: 26px;
+  margin-left: -13px;
+  margin-top: -13px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.1s ease;
+  z-index: 18;
+  will-change: transform, opacity;
+}
+
+.ow-lead-pip.is-visible {
+  opacity: 0.92;
+}
+
+.ow-lead-pip-dist {
+  position: absolute;
+  top: 26px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ow-cyan);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   INTERACTIVE MENUS (START / PAUSE / SUMMARY)
+   ========================================================================== */
+.ow-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: radial-gradient(circle at 50% 35%, rgba(16, 24, 32, 0.72) 0%, rgba(5, 8, 12, 0.9) 100%);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  pointer-events: auto;
+  font-family: var(--ow-font-mono);
+  color: var(--ow-text);
+}
+
+.ow-menu-backdrop.is-open {
+  display: flex;
+}
+
+.ow-menu-card {
+  width: 100%;
+  max-width: 980px;
+  max-height: 94vh;
+  overflow-y: auto;
+  padding: 20px 26px;
+  background: var(--ow-slate-strong);
+  border: 1px solid var(--ow-border);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
+  position: relative;
+}
+
+.ow-menu-card.is-compact {
+  max-width: 500px;
+  padding: 24px 28px;
+}
+
+.ow-menu-eyebrow {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--ow-amber);
+  margin-bottom: 4px;
+}
+
+.ow-menu-title {
+  font-family: var(--ow-font-display);
+  font-size: 38px;
+  font-weight: 800;
+  line-height: 0.98;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ow-text);
+}
+
+.ow-menu-title.is-victory {
+  color: var(--ow-green);
+  text-shadow: 0 0 18px var(--ow-green-glow);
+}
+
+.ow-menu-title.is-defeat {
+  color: var(--ow-crimson);
+  text-shadow: 0 0 18px var(--ow-crimson-glow);
+}
+
+.ow-menu-subtitle {
+  margin-top: 5px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ow-text-dim);
+}
+
+/* ---------- Scenario & Rifle Armory Selector Cards ---------- */
+.ow-selector-block {
+  margin-top: 14px;
+}
+
+.ow-selector-heading {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ow-amber);
+  margin-bottom: 8px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.ow-scenario-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.ow-rifle-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+@media (max-width: 820px) {
+  .ow-scenario-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .ow-rifle-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ow-select-card {
+  text-align: left;
+  font-family: var(--ow-font-mono);
+  padding: 9px 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-top: 3px solid var(--card-accent, var(--ow-amber));
+  color: var(--ow-text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, transform 0.1s ease;
+}
+
+.ow-select-card:hover {
+  background: rgba(255, 255, 255, 0.065);
+  border-color: rgba(255, 255, 255, 0.28);
+  border-top-color: var(--card-accent, var(--ow-amber));
+}
+
+.ow-select-card.is-selected {
+  background: rgba(245, 166, 35, 0.12);
+  border-color: var(--card-accent, var(--ow-amber));
+  box-shadow: 0 0 16px rgba(245, 166, 35, 0.2), inset 0 0 12px rgba(245, 166, 35, 0.08);
+}
+
+.ow-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.ow-tier-pill {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  padding: 1px 5px;
+  color: #0b1218;
+  background: var(--card-accent, var(--ow-amber));
+}
+
+.ow-card-mult {
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--ow-text-dim);
+  letter-spacing: 0.08em;
+}
+
+.ow-card-name {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--ow-text);
+  margin-top: 1px;
+}
+
+.ow-card-meta {
+  font-size: 9.5px;
+  color: var(--card-accent, var(--ow-amber));
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ow-card-desc {
+  font-size: 10px;
+  line-height: 1.32;
+  color: var(--ow-text-dim);
+}
+
+.ow-stat-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 4px;
+}
+
+.ow-stat-bar-row {
+  display: grid;
+  grid-template-columns: 54px 1fr;
+  align-items: center;
+  gap: 6px;
+  font-size: 9px;
+  color: var(--ow-text-dim);
+  letter-spacing: 0.08em;
+}
+
+.ow-stat-bar-track {
+  height: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.ow-stat-bar-fill {
+  height: 100%;
+  background: var(--card-accent, var(--ow-amber));
+}
+
+.ow-menu-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+@media (max-width: 740px) {
+  .ow-menu-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ow-menu-section {
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--ow-border-subtle);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ow-section-heading {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ow-amber);
+  border-bottom: 1px solid rgba(245, 166, 35, 0.2);
+  padding-bottom: 6px;
+}
+
+/* Controls & Sliders */
+.ow-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ow-field-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+}
+
+.ow-field-label {
+  color: var(--ow-text);
+  font-weight: 600;
+}
+
+.ow-field-val {
+  color: var(--ow-amber);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.ow-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.14);
+  outline: none;
+  cursor: pointer;
+}
+
+.ow-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  background: var(--ow-amber);
+  border: 2px solid #0b1218;
+  cursor: pointer;
+  box-shadow: 0 0 8px var(--ow-amber-glow);
+}
+
+.ow-slider::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  background: var(--ow-amber);
+  border: 2px solid #0b1218;
+  border-radius: 0;
+  cursor: pointer;
+}
+
+/* Segmented Toggle */
+.ow-toggle-group {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.ow-toggle-btn {
+  padding: 8px 10px;
+  font-family: var(--ow-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ow-text-dim);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.ow-toggle-btn:hover {
+  border-color: rgba(245, 166, 35, 0.5);
+  color: var(--ow-text);
+}
+
+.ow-toggle-btn.is-selected {
+  color: #0b1218;
+  background: var(--ow-amber);
+  border-color: var(--ow-amber);
+}
+
+.ow-toggle-hint {
+  font-size: 11px;
+  color: var(--ow-text-dim);
+  line-height: 1.4;
+}
+
+/* Controls Table */
+.ow-controls-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.ow-controls-table tr {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.ow-controls-table tr:last-child {
+  border-bottom: none;
+}
+
+.ow-controls-table td {
+  padding: 4px 2px;
+}
+
+.ow-controls-table td:first-child {
+  color: var(--ow-amber);
+  font-weight: 700;
+  white-space: nowrap;
+  padding-right: 12px;
+}
+
+.ow-controls-table td:last-child {
+  color: var(--ow-text-dim);
+  text-align: right;
+}
+
+/* Action Buttons */
+.ow-actions-row {
+  display: flex;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.ow-btn-primary {
+  flex: 1;
+  padding: 12px 20px;
+  font-family: var(--ow-font-mono);
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #0b1218;
+  background: var(--ow-amber);
+  border: 1px solid var(--ow-amber);
+  cursor: pointer;
+  box-shadow: 0 0 22px rgba(245, 166, 35, 0.35);
+  transition: transform 0.12s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ow-btn-primary:hover {
+  background: #fbbf24;
+  box-shadow: 0 0 28px rgba(245, 166, 35, 0.55);
+  transform: translateY(-1px);
+}
+
+.ow-btn-primary:active {
+  transform: translateY(0);
+}
+
+.ow-btn-secondary {
+  flex: 1;
+  padding: 14px 18px;
+  font-family: var(--ow-font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ow-text);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.ow-btn-secondary:hover {
+  border-color: var(--ow-amber);
+  background: rgba(245, 166, 35, 0.12);
+}
+
+/* Summary Stats Grid */
+.ow-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.ow-stat-box {
+  padding: 12px 14px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.ow-stat-label {
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ow-text-dim);
+}
+
+.ow-stat-value {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--ow-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.ow-final-score-banner {
+  margin-top: 14px;
+  padding: 14px 18px;
+  background: rgba(245, 166, 35, 0.1);
+  border: 1px solid var(--ow-amber);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.ow-final-score-label {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ow-amber);
+}
+
+.ow-final-score-val {
+  font-size: 28px;
+  font-weight: 800;
+  color: var(--ow-text);
+  font-variant-numeric: tabular-nums;
+}

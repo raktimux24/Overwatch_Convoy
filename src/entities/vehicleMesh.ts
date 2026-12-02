@@ -21,6 +21,7 @@ export interface VehicleMeshHandle {
   gunnerGroup?: THREE.Group;
   muzzlePoint?: THREE.Object3D;
   laserBeam?: THREE.Mesh;
+  flagPivot?: THREE.Object3D;
   setThermalHighlight(active: boolean): void;
   setGunnerNeutralized(neutralized: boolean): void;
   setTireBlown(wheelIndex: number): void;
@@ -127,6 +128,112 @@ function getSoftBeamTexture(): THREE.CanvasTexture | null {
   tex.colorSpace = THREE.SRGBColorSpace;
   cachedBeamTex = tex;
   return tex;
+}
+
+// Procedural hostile crimson-red faction flag texture with black/white chevron emblem
+let cachedHostileFlagTex: THREE.CanvasTexture | null = null;
+function getHostileFlagTexture(): THREE.CanvasTexture | null {
+  if (cachedHostileFlagTex) return cachedHostileFlagTex;
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  // Bright crimson-red base
+  ctx.fillStyle = '#e81828';
+  ctx.fillRect(0, 0, 256, 128);
+
+  // Dark tactical hoist band & diagonal black stripe
+  ctx.fillStyle = '#141214';
+  ctx.fillRect(0, 0, 36, 128);
+  ctx.fillRect(0, 0, 256, 14);
+  ctx.fillRect(0, 114, 256, 14);
+
+  // Bold white hostile double-chevron / emblem readable from 100-400m
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 14;
+  ctx.lineCap = 'square';
+  ctx.beginPath();
+  ctx.moveTo(76, 30);
+  ctx.lineTo(132, 64);
+  ctx.lineTo(76, 98);
+  ctx.moveTo(126, 30);
+  ctx.lineTo(182, 64);
+  ctx.lineTo(126, 98);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  cachedHostileFlagTex = tex;
+  return tex;
+}
+
+/**
+ * Mounts a tall dark-steel flagpole (~2.5m) with an unmistakable fluttering
+ * hostile crimson-red faction pennant & chevron stripe band.
+ * Returns the flag pivot so `enemies.ts` can wave it smoothly each frame.
+ */
+function addHostileFlag(
+  group: THREE.Group,
+  x: number,
+  y: number,
+  z: number,
+  scale = 1.0
+): THREE.Group {
+  const poleHeight = 2.55 * scale;
+  const poleMat = new THREE.MeshStandardMaterial({
+    color: 0x222428,
+    roughness: 0.4,
+    metalness: 0.85,
+  });
+
+  const pole = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.05 * scale, 0.068 * scale, poleHeight, 8),
+    poleMat
+  );
+  pole.position.set(x, y + poleHeight * 0.5, z);
+  group.add(pole);
+
+  // Bright crimson finial ball atop flagpole
+  const finial = new THREE.Mesh(
+    new THREE.SphereGeometry(0.11 * scale, 8, 8),
+    new THREE.MeshBasicMaterial({ color: 0xff2a3c, toneMapped: false })
+  );
+  finial.position.set(x, y + poleHeight + 0.06 * scale, z);
+  group.add(finial);
+
+  const flagPivot = new THREE.Group();
+  flagPivot.position.set(x, y + poleHeight - 0.52 * scale, z);
+
+  const tex = getHostileFlagTexture();
+  const flagMat = new THREE.MeshStandardMaterial({
+    color: 0xff2233,
+    map: tex ?? undefined,
+    emissive: 0xcc1122,
+    emissiveIntensity: 0.78,
+    roughness: 0.55,
+    metalness: 0.1,
+    side: THREE.DoubleSide,
+  });
+
+  // Two-segment fluttering pennant streaming backward (-Z) behind the mast
+  const seg1Len = 1.25 * scale;
+  const flagHeight = 0.96 * scale;
+  const panel1 = new THREE.Mesh(new THREE.PlaneGeometry(seg1Len, flagHeight), flagMat);
+  panel1.rotation.y = Math.PI / 2;
+  panel1.position.set(0, 0, -seg1Len * 0.5);
+  flagPivot.add(panel1);
+
+  const seg2Len = 0.95 * scale;
+  const panel2 = new THREE.Mesh(new THREE.PlaneGeometry(seg2Len, flagHeight * 0.88), flagMat);
+  panel2.rotation.y = Math.PI / 2 + 0.22;
+  panel2.position.set(-0.08 * scale, 0, -seg1Len - seg2Len * 0.45);
+  flagPivot.add(panel2);
+
+  group.add(flagPivot);
+  return flagPivot;
 }
 
 function addContactShadow(group: THREE.Group, width: number, length: number): void {
@@ -363,11 +470,24 @@ export function createDuneTechnicalMesh(entityId: string): VehicleMeshHandle {
   group.add(chassis);
   hitboxes.push(chassis);
 
-  // Armored side doors, recessed wheel wells, fenders & side mirrors
+  // Unmistakable hostile crimson-red war-stripes along doors & flanks
+  const hostileStripeMat = new THREE.MeshStandardMaterial({
+    color: 0xc92228,
+    roughness: 0.42,
+    metalness: 0.3,
+    emissive: 0x4a0608,
+    emissiveIntensity: 0.45,
+  });
+
+  // Armored side doors, crimson war-stripes, recessed wheel wells, fenders & side mirrors
   for (const sx of [-1.2, 1.2]) {
     const doorArmor = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.76, 1.75), armorPlateMat);
     doorArmor.position.set(sx, 1.4, 0.45);
     group.add(doorArmor);
+
+    const sideWarStripe = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.24, 4.9), hostileStripeMat);
+    sideWarStripe.position.set(sx * 1.04, 1.24, 0.05);
+    group.add(sideWarStripe);
 
     const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.14), darkMetalMat);
     mirror.position.set(sx * 1.12, 1.92, 1.25);
@@ -406,7 +526,7 @@ export function createDuneTechnicalMesh(entityId: string): VehicleMeshHandle {
     group.add(sideGlass);
   }
 
-  // Tubular Roll Cage behind cab
+  // Tubular Roll Cage behind cab + glowing hostile crimson roof IFF strobe
   for (const sx of [-0.95, 0.95]) {
     const upright = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.25, 8), darkMetalMat);
     upright.position.set(sx, 2.15, -0.58);
@@ -421,6 +541,13 @@ export function createDuneTechnicalMesh(entityId: string): VehicleMeshHandle {
   topBar.rotation.z = Math.PI / 2;
   topBar.position.set(0, 2.72, -0.58);
   group.add(topBar);
+
+  const roofStrobe = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.18, 0.22, 0.26, 10),
+    new THREE.MeshBasicMaterial({ color: 0xff2233, toneMapped: false })
+  );
+  roofStrobe.position.set(0, 2.88, -0.58);
+  group.add(roofStrobe);
 
   // Louvered Engine Hood Block (distinct weak-point + generous invisible collider)
   const engine = tagHitbox(
@@ -441,21 +568,26 @@ export function createDuneTechnicalMesh(entityId: string): VehicleMeshHandle {
     hitboxes
   );
 
-  // Poppable hood panel pivot at windshield base
+  // Poppable hood panel pivot at windshield base with crimson war-stripes
   const hoodPivot = new THREE.Group();
   hoodPivot.position.set(0, 1.82, 1.15);
   const hoodLid = new THREE.Mesh(new THREE.BoxGeometry(2.06, 0.1, 1.68), armorPlateMat);
   hoodLid.position.set(0, 0.04, 0.84);
   hoodPivot.add(hoodLid);
+  for (const hx of [-0.62, 0.62]) {
+    const hoodStripe = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.12, 1.64), hostileStripeMat);
+    hoodStripe.position.set(hx, 0.05, 0.84);
+    hoodPivot.add(hoodStripe);
+  }
   for (let l = 0; l < 3; l++) {
-    const louver = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.06, 0.16), darkMetalMat);
+    const louver = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.06, 0.16), darkMetalMat);
     louver.position.set(0, 0.1, 0.45 + l * 0.34);
     hoodPivot.add(louver);
   }
   group.add(hoodPivot);
 
-  // Front radiator grille slats + warm glow vent
-  const ventGlowMat = new THREE.MeshBasicMaterial({ color: 0xff6e24, toneMapped: false });
+  // Front radiator grille slats + crimson-orange engine vent glow
+  const ventGlowMat = new THREE.MeshBasicMaterial({ color: 0xff3b1f, toneMapped: false });
   const grilleGlow = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.36, 0.08), ventGlowMat);
   grilleGlow.position.set(0, 1.25, 2.86);
   group.add(grilleGlow);
@@ -473,19 +605,19 @@ export function createDuneTechnicalMesh(entityId: string): VehicleMeshHandle {
   bullBar.position.set(0, 1.32, 3.04);
   group.add(bullBar);
 
-  // Bloom-ready warm headlights, crimson taillights & sleek soft volumetric headlight beams
-  const headlightMat = new THREE.MeshBasicMaterial({ color: 0xffe4a0, toneMapped: false });
-  const taillightMat = new THREE.MeshBasicMaterial({ color: 0xff2228, toneMapped: false });
+  // Hostile crimson-red headlights, taillights & soft red-tinted volumetric headlight beams
+  const headlightMat = new THREE.MeshBasicMaterial({ color: 0xff3838, toneMapped: false });
+  const taillightMat = new THREE.MeshBasicMaterial({ color: 0xff1a24, toneMapped: false });
   for (const sx of [-0.78, 0.78]) {
-    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 0.12), headlightMat);
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.24, 0.12), headlightMat);
     hl.position.set(sx, 1.32, 2.88);
     group.add(hl);
 
-    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.22, 0.1), taillightMat);
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.22, 0.1), taillightMat);
     tl.position.set(sx, 1.25, -2.64);
     group.add(tl);
   }
-  addSoftHeadlightBeams(group, [-0.78, 0.78], 1.25, 2.95, 11.5, 2.8, 0xffe2a4);
+  addSoftHeadlightBeams(group, [-0.78, 0.78], 1.25, 2.95, 11.0, 2.7, 0xff5242);
 
   // Rear bed sidewalls + sandbags & olive ammo crates
   for (const sx of [-1.06, 1.06]) {
@@ -539,32 +671,53 @@ export function createDuneTechnicalMesh(entityId: string): VehicleMeshHandle {
   mgAmmoBox.position.set(-0.26, 1.32, 0.48);
   gunnerGroup.add(mgAmmoBox);
 
+  // Brass ammunition belt feeding from box into MG receiver
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: 0xd9a838,
+    roughness: 0.28,
+    metalness: 0.88,
+  });
+  const ammoBelt = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.12), brassMat);
+  ammoBelt.position.set(-0.14, 1.38, 0.48);
+  ammoBelt.rotation.z = 0.25;
+  gunnerGroup.add(ammoBelt);
+
   const muzzlePoint = new THREE.Object3D();
   muzzlePoint.position.set(0, 1.4, 1.95);
   gunnerGroup.add(muzzlePoint);
 
   const gunnerMat = new THREE.MeshStandardMaterial({
-    color: 0xc24429,
-    roughness: 0.72,
-    metalness: 0.18,
-    emissive: 0x330a04,
-    emissiveIntensity: 0.3,
+    color: 0xb83622,
+    roughness: 0.68,
+    metalness: 0.22,
+    emissive: 0x3a0a06,
+    emissiveIntensity: 0.35,
   });
   weakRecords.push({
     mat: gunnerMat,
-    baseEmissive: 0x330a04,
-    baseIntensity: 0.3,
+    baseEmissive: 0x3a0a06,
+    baseIntensity: 0.35,
     thermalColor: 0xffaa00,
     thermalIntensity: 3.2,
   });
 
+  const gunnerBodyGroup = new THREE.Group();
+  gunnerGroup.add(gunnerBodyGroup);
+
+  // Articulated legs braced in pickup bed
+  for (const sx of [-0.18, 0.18]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.1, 0.72, 8), darkMetalMat);
+    leg.position.set(sx, 0.38, -0.26);
+    gunnerBodyGroup.add(leg);
+  }
+
   const gunnerTorso = tagHitbox(
-    new THREE.Mesh(new THREE.BoxGeometry(0.76, 1.05, 0.62), gunnerMat),
+    new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.82, 0.48), gunnerMat),
     entityId,
     'gunner'
   );
-  gunnerTorso.position.set(0, 1.04, -0.25);
-  gunnerGroup.add(gunnerTorso);
+  gunnerTorso.position.set(0, 1.08, -0.25);
+  gunnerBodyGroup.add(gunnerTorso);
   hitboxes.push(gunnerTorso);
 
   const gunnerPad = addInvisibleCollider(
@@ -576,29 +729,51 @@ export function createDuneTechnicalMesh(entityId: string): VehicleMeshHandle {
     hitboxes
   );
 
+  // Articulated shoulders + upper/lower arms gripping MG spade handles
   for (const sx of [-0.36, 0.36]) {
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.22, 0.65), gunnerMat);
-    arm.position.set(sx, 1.32, 0.08);
-    gunnerGroup.add(arm);
+    const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), gunnerMat);
+    shoulder.position.set(sx, 1.4, -0.2);
+    gunnerBodyGroup.add(shoulder);
+
+    const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 0.45, 8), gunnerMat);
+    upperArm.rotation.x = Math.PI / 2 - 0.15;
+    upperArm.position.set(sx * 0.92, 1.36, 0.04);
+    gunnerBodyGroup.add(upperArm);
+
+    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.07, 0.36, 8), darkMetalMat);
+    forearm.rotation.x = Math.PI / 2;
+    forearm.position.set(sx * 0.65, 1.36, 0.32);
+    gunnerBodyGroup.add(forearm);
   }
 
+  // Sculpted helmet + glowing hostile crimson-amber visor goggles
   const gunnerHead = tagHitbox(
-    new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 10), gunnerMat),
+    new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 10), gunnerMat),
     entityId,
     'gunner'
   );
-  gunnerHead.position.set(0, 1.74, -0.22);
-  gunnerGroup.add(gunnerHead);
+  gunnerHead.position.set(0, 1.72, -0.22);
+  gunnerBodyGroup.add(gunnerHead);
   hitboxes.push(gunnerHead);
 
-  const visor = new THREE.Mesh(
-    new THREE.BoxGeometry(0.34, 0.14, 0.12),
-    new THREE.MeshBasicMaterial({ color: 0xffb84d, toneMapped: false })
+  const helmetBrim = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.3, 0.31, 0.16, 10),
+    darkMetalMat
   );
-  visor.position.set(0, 1.76, 0.05);
-  gunnerGroup.add(visor);
+  helmetBrim.position.set(0, 1.8, -0.22);
+  gunnerBodyGroup.add(helmetBrim);
+
+  const visor = new THREE.Mesh(
+    new THREE.BoxGeometry(0.32, 0.12, 0.14),
+    new THREE.MeshBasicMaterial({ color: 0xff3b24, toneMapped: false })
+  );
+  visor.position.set(0, 1.72, 0.04);
+  gunnerBodyGroup.add(visor);
 
   group.add(gunnerGroup);
+
+  // Tall fluttering hostile crimson flag on rear roll-cage corner
+  const flagPivot = addHostileFlag(group, 0.92, 2.68, -0.62, 1.0);
 
   const setThermalHighlight = createThermalController(weakRecords);
 
@@ -608,11 +783,10 @@ export function createDuneTechnicalMesh(entityId: string): VehicleMeshHandle {
     wheels,
     gunnerGroup,
     muzzlePoint,
+    flagPivot,
     setThermalHighlight,
     setGunnerNeutralized(neutralized: boolean) {
-      gunnerTorso.visible = !neutralized;
-      gunnerHead.visible = !neutralized;
-      visor.visible = !neutralized;
+      gunnerBodyGroup.visible = !neutralized;
       gunnerPad.visible = !neutralized;
     },
     setTireBlown(wheelIndex: number) {
@@ -687,38 +861,56 @@ export function createInterceptorMesh(entityId: string): VehicleMeshHandle {
     thermalIntensity: 3.4,
   });
 
+  // Heavily widened gunmetal-crimson juggernaut hull
   const chassis = tagHitbox(
-    new THREE.Mesh(new THREE.BoxGeometry(2.85, 1.48, 6.4), armorMat),
+    new THREE.Mesh(new THREE.BoxGeometry(3.15, 1.54, 6.5), armorMat),
     entityId,
     'chassis'
   );
-  chassis.position.set(0, 1.45, -0.1);
+  chassis.position.set(0, 1.48, -0.1);
   group.add(chassis);
   hitboxes.push(chassis);
 
-  for (const sx of [-1.52, 1.52]) {
-    const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.95, 5.8), eraPlateMat);
-    skirt.position.set(sx, 1.45, -0.1);
-    skirt.rotation.z = sx < 0 ? 0.18 : -0.18;
+  // Sloped reactive-armor ERA blocks + bold crimson hostile faction stripes along flanks
+  for (const sx of [-1.68, 1.68]) {
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.0, 5.9), eraPlateMat);
+    skirt.position.set(sx, 1.46, -0.1);
+    skirt.rotation.z = sx < 0 ? 0.2 : -0.2;
     group.add(skirt);
 
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.22, 5.4), trimMat);
-    stripe.position.set(sx * 1.07, 1.52, -0.1);
+    // Individual angled reactive ERA armor tiles
+    for (let z = -2.2; z <= 2.2; z += 1.1) {
+      const eraBlock = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.56, 0.88), eraPlateMat);
+      eraBlock.position.set(sx * 1.08, 1.56, z);
+      eraBlock.rotation.z = sx < 0 ? 0.24 : -0.24;
+      group.add(eraBlock);
+    }
+
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.28, 5.5), trimMat);
+    stripe.position.set(sx * 1.12, 1.16, -0.1);
     group.add(stripe);
 
     const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.2, 0.16), armorMat);
-    mirror.position.set(sx * 1.02, 2.38, 0.95);
+    mirror.position.set(sx * 0.98, 2.38, 0.95);
     group.add(mirror);
   }
 
   const cab = tagHitbox(
-    new THREE.Mesh(new THREE.BoxGeometry(2.46, 1.02, 2.9), armorMat),
+    new THREE.Mesh(new THREE.BoxGeometry(2.62, 1.06, 2.95), armorMat),
     entityId,
     'chassis'
   );
-  cab.position.set(0, 2.52, -0.4);
+  cab.position.set(0, 2.56, -0.4);
   group.add(cab);
   hitboxes.push(cab);
+
+  // Hostile glowing red roof IFF strobe bar on juggernaut cab
+  const roofStrobe = new THREE.Mesh(
+    new THREE.BoxGeometry(1.4, 0.22, 0.26),
+    new THREE.MeshBasicMaterial({ color: 0xff1e2c, toneMapped: false })
+  );
+  roofStrobe.position.set(0, 3.18, -0.25);
+  group.add(roofStrobe);
 
   const engineBlock = tagHitbox(
     new THREE.Mesh(new THREE.BoxGeometry(2.26, 1.08, 1.95), engineMat),
@@ -776,31 +968,41 @@ export function createInterceptorMesh(entityId: string): VehicleMeshHandle {
     group.add(tipGlow);
   }
 
-  const ramPlow = tagHitbox(
-    new THREE.Mesh(new THREE.BoxGeometry(3.25, 1.2, 0.8), eraPlateMat),
-    entityId,
-    'chassis'
-  );
-  ramPlow.position.set(0, 1.08, 3.4);
-  ramPlow.rotation.x = 0.32;
-  group.add(ramPlow);
-  hitboxes.push(ramPlow);
+  // Massive V-shaped spiked steel dozer/ram plow in front
+  for (const sx of [-1, 1]) {
+    const wing = tagHitbox(
+      new THREE.Mesh(new THREE.BoxGeometry(2.05, 1.32, 0.55), eraPlateMat),
+      entityId,
+      'chassis'
+    );
+    wing.position.set(sx * 0.95, 1.08, 3.55);
+    wing.rotation.y = sx * -0.42;
+    wing.rotation.x = 0.24;
+    group.add(wing);
+    hitboxes.push(wing);
+  }
+  const prowSpine = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.38, 0.9), trimMat);
+  prowSpine.position.set(0, 1.08, 3.92);
+  prowSpine.rotation.x = 0.24;
+  group.add(prowSpine);
 
-  const spikeGeo = new THREE.ConeGeometry(0.16, 0.65, 6);
+  const spikeGeo = new THREE.ConeGeometry(0.18, 0.78, 6);
   spikeGeo.rotateX(Math.PI / 2);
-  for (const sx of [-1.15, -0.58, 0, 0.58, 1.15]) {
+  for (const sx of [-1.45, -0.95, -0.45, 0, 0.45, 0.95, 1.45]) {
+    const zProw = 4.35 - Math.abs(sx) * 0.36;
     const spike = new THREE.Mesh(spikeGeo, chromeMat);
-    spike.position.set(sx, 0.98, 3.92);
+    spike.position.set(sx, 0.98, zProw);
     group.add(spike);
   }
 
-  const hlMat = new THREE.MeshBasicMaterial({ color: 0xff6a2a, toneMapped: false });
-  for (const sx of [-0.98, 0.98]) {
-    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.24, 0.12), hlMat);
-    hl.position.set(sx, 1.65, 3.12);
+  // Aggressive hostile crimson-red headlights & soft red beams
+  const hlMat = new THREE.MeshBasicMaterial({ color: 0xff2626, toneMapped: false });
+  for (const sx of [-1.05, 1.05]) {
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.26, 0.12), hlMat);
+    hl.position.set(sx, 1.68, 3.16);
     group.add(hl);
   }
-  addSoftHeadlightBeams(group, [-0.98, 0.98], 1.55, 3.2, 12.5, 3.2, 0xff8a4a);
+  addSoftHeadlightBeams(group, [-1.05, 1.05], 1.55, 3.25, 12.5, 3.3, 0xff4030);
 
   const brakeBar = new THREE.Mesh(
     new THREE.BoxGeometry(2.2, 0.2, 0.1),
@@ -824,12 +1026,16 @@ export function createInterceptorMesh(entityId: string): VehicleMeshHandle {
     wheels.push(w);
   }
 
+  // Tall fluttering hostile crimson flag on rear armor deck
+  const flagPivot = addHostileFlag(group, 1.15, 2.22, -2.55, 1.15);
+
   const setThermalHighlight = createThermalController(weakRecords);
 
   return {
     group,
     hitboxes,
     wheels,
+    flagPivot,
     setThermalHighlight,
     setGunnerNeutralized() {},
     setTireBlown(wheelIndex: number) {
@@ -905,7 +1111,7 @@ export function createRoadblockRigMesh(entityId: string): VehicleMeshHandle {
   });
 
   const trailer = tagHitbox(
-    new THREE.Mesh(new THREE.BoxGeometry(9.2, 1.5, 2.8), bodyMat),
+    new THREE.Mesh(new THREE.BoxGeometry(9.6, 1.55, 2.85), bodyMat),
     entityId,
     'chassis'
   );
@@ -913,27 +1119,50 @@ export function createRoadblockRigMesh(entityId: string): VehicleMeshHandle {
   group.add(trailer);
   hitboxes.push(trailer);
 
+  // Tall fold-out crimson & hazard-yellow steel blast shields spanning highway
   const cargo = tagHitbox(
-    new THREE.Mesh(new THREE.BoxGeometry(5.8, 1.55, 2.4), hazardMat),
+    new THREE.Mesh(new THREE.BoxGeometry(6.2, 1.95, 2.45), hazardMat),
     entityId,
     'chassis'
   );
-  cargo.position.set(-1.7, 3.05, 0);
+  cargo.position.set(-1.7, 3.25, 0);
   group.add(cargo);
   hitboxes.push(cargo);
 
-  for (const bx of [-4.2, -2.5, -0.8, 0.9]) {
-    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.65, 2.52), darkMetalMat);
-    rib.position.set(bx, 3.05, 0);
+  const crimsonShieldMat = new THREE.MeshStandardMaterial({
+    color: 0xb82420,
+    roughness: 0.48,
+    metalness: 0.42,
+    emissive: 0x3b0806,
+    emissiveIntensity: 0.35,
+  });
+  for (const bz of [-1.32, 1.32]) {
+    const shieldWing = new THREE.Mesh(new THREE.BoxGeometry(6.4, 1.65, 0.18), crimsonShieldMat);
+    shieldWing.position.set(-1.7, 3.15, bz);
+    shieldWing.rotation.x = bz < 0 ? 0.14 : -0.14;
+    group.add(shieldWing);
+  }
+
+  for (const bx of [-4.4, -2.6, -0.8, 1.0]) {
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.05, 2.6), darkMetalMat);
+    rib.position.set(bx, 3.25, 0);
     group.add(rib);
   }
 
+  // Flanking concrete Jersey barriers at ends of blockade rig
+  const concreteMat = new THREE.MeshStandardMaterial({ color: 0x6c6e72, roughness: 0.88, metalness: 0.12 });
+  for (const fx of [-6.0, 6.2]) {
+    const barrier = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.25, 2.2), concreteMat);
+    barrier.position.set(fx, 0.62, 0);
+    group.add(barrier);
+  }
+
   const cab = tagHitbox(
-    new THREE.Mesh(new THREE.BoxGeometry(2.7, 2.4, 2.7), bodyMat),
+    new THREE.Mesh(new THREE.BoxGeometry(2.75, 2.45, 2.75), crimsonShieldMat),
     entityId,
     'chassis'
   );
-  cab.position.set(2.85, 2.2, 0);
+  cab.position.set(2.85, 2.22, 0);
   group.add(cab);
   hitboxes.push(cab);
 
@@ -941,7 +1170,7 @@ export function createRoadblockRigMesh(entityId: string): VehicleMeshHandle {
     new THREE.BoxGeometry(0.15, 0.85, 2.2),
     new THREE.MeshStandardMaterial({ color: 0x182530, roughness: 0.2, metalness: 0.88 })
   );
-  slatGlass.position.set(4.22, 2.75, 0);
+  slatGlass.position.set(4.25, 2.75, 0);
   group.add(slatGlass);
 
   const engine = tagHitbox(
@@ -962,14 +1191,19 @@ export function createRoadblockRigMesh(entityId: string): VehicleMeshHandle {
     hitboxes
   );
 
-  const beaconMat = new THREE.MeshBasicMaterial({ color: 0xffb822, toneMapped: false });
-  for (const bz of [-0.85, 0.85]) {
+  // Twin bright amber & crimson hazard roof beacons
+  const amberBeaconMat = new THREE.MeshBasicMaterial({ color: 0xffb822, toneMapped: false });
+  const redBeaconMat = new THREE.MeshBasicMaterial({ color: 0xff2233, toneMapped: false });
+  for (const bz of [-0.9, 0.9]) {
     const base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.18, 10), darkMetalMat);
-    base.position.set(2.85, 3.48, bz);
+    base.position.set(2.85, 3.52, bz);
     group.add(base);
 
-    const light = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.28, 0.42, 10), beaconMat);
-    light.position.set(2.85, 3.75, bz);
+    const light = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.28, 0.3, 0.48, 10),
+      bz < 0 ? amberBeaconMat : redBeaconMat
+    );
+    light.position.set(2.85, 3.82, bz);
     group.add(light);
   }
 
@@ -987,12 +1221,16 @@ export function createRoadblockRigMesh(entityId: string): VehicleMeshHandle {
     }
   }
 
+  // Extra-tall hostile crimson flag on cab roof so roadblocks stand out from 400m
+  const flagPivot = addHostileFlag(group, 2.85, 3.48, 0, 1.35);
+
   const setThermalHighlight = createThermalController(weakRecords);
 
   return {
     group,
     hitboxes,
     wheels,
+    flagPivot,
     setThermalHighlight,
     setGunnerNeutralized() {},
     setTireBlown() {},
@@ -1013,112 +1251,406 @@ export function createRoadblockRigMesh(entityId: string): VehicleMeshHandle {
 }
 
 /**
- * High-detail Cliffside RPG Spotter with generous invisible counter-snipe collider,
- * volumetric bloom-ready crimson laser beam, and bright target dot.
+ * Helper: builds a curved tactical sandbag + steel-plate emplacement wall.
+ */
+function buildSandbagNest(
+  parent: THREE.Group,
+  sandbagMat: THREE.Material,
+  steelMat: THREE.Material,
+  includeSteelShield: boolean
+): void {
+  const bagGeo = new THREE.CapsuleGeometry(0.18, 0.34, 4, 8);
+  bagGeo.rotateZ(Math.PI / 2);
+
+  // Two-row curved sandbag breastwork facing +Z
+  for (let row = 0; row < 2; row++) {
+    const y = 0.18 + row * 0.3;
+    const count = 5;
+    for (let i = 0; i < count; i++) {
+      const t = (i / (count - 1)) * 2 - 1; // -1..1
+      const angle = t * 0.72;
+      const bag = new THREE.Mesh(bagGeo, sandbagMat);
+      bag.position.set(Math.sin(angle) * 1.45, y, 0.25 + Math.cos(angle) * 0.95);
+      bag.rotation.y = -angle + (row === 1 ? 0.12 : 0);
+      parent.add(bag);
+    }
+  }
+
+  if (includeSteelShield) {
+    // Angled armored steel blast shield with firing notch on the right
+    const shieldLeft = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.95, 0.12), steelMat);
+    shieldLeft.position.set(-0.68, 0.72, 1.05);
+    shieldLeft.rotation.set(-0.18, 0.22, 0);
+    parent.add(shieldLeft);
+
+    const shieldRight = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.72, 0.12), steelMat);
+    shieldRight.position.set(0.85, 0.58, 1.05);
+    shieldRight.rotation.set(-0.18, -0.25, 0);
+    parent.add(shieldRight);
+  }
+}
+
+/**
+ * Helper: builds an articulated 3D kneeling/crouching military trooper
+ * (boots, kneepads, angled legs, tapered plate-carrier torso + pouches,
+ * desert scarf, helmet + brim + glowing NVG/visor goggles, shoulder pauldrons & bent arms).
+ */
+function buildArticulatedKneelingSoldier(
+  entityId: string,
+  uniformMat: THREE.Material,
+  vestMat: THREE.Material,
+  gearMat: THREE.Material,
+  scarfMat: THREE.Material,
+  visorColorHex: number,
+  hitboxes: THREE.Mesh[],
+  pose: 'rpg' | 'rifle' | 'spotter'
+): THREE.Group {
+  const soldier = new THREE.Group();
+
+  // Left leg: planted boot + vertical shin + forward thigh + kneepad
+  const leftBoot = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.16, 0.34), gearMat);
+  leftBoot.position.set(-0.24, 0.08, 0.24);
+  soldier.add(leftBoot);
+
+  const leftShin = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.085, 0.56, 8), uniformMat);
+  leftShin.position.set(-0.24, 0.36, 0.2);
+  soldier.add(leftShin);
+
+  const leftKnee = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), gearMat);
+  leftKnee.position.set(-0.24, 0.64, 0.22);
+  soldier.add(leftKnee);
+
+  const leftThigh = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.1, 0.5, 8), uniformMat);
+  leftThigh.rotation.x = Math.PI / 2 - 0.12;
+  leftThigh.position.set(-0.22, 0.66, -0.02);
+  soldier.add(leftThigh);
+
+  // Right leg: kneeling braced knee + trailing shin & boot
+  const rightKnee = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), gearMat);
+  rightKnee.position.set(0.22, 0.12, 0.05);
+  soldier.add(rightKnee);
+
+  const rightShin = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 0.54, 8), uniformMat);
+  rightShin.rotation.x = Math.PI / 2;
+  rightShin.position.set(0.24, 0.12, -0.22);
+  soldier.add(rightShin);
+
+  const rightBoot = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.22, 0.24), gearMat);
+  rightBoot.position.set(0.24, 0.14, -0.5);
+  soldier.add(rightBoot);
+
+  const rightThigh = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.1, 0.56, 8), uniformMat);
+  rightThigh.rotation.x = -0.35;
+  rightThigh.position.set(0.22, 0.4, -0.05);
+  soldier.add(rightThigh);
+
+  // Pelvis / belt
+  const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.22, 0.36), gearMat);
+  pelvis.position.set(0, 0.72, -0.14);
+  soldier.add(pelvis);
+
+  // Tapered torso + armored plate carrier + chest mag pouches
+  const torso = tagHitbox(
+    new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.26, 0.72, 10), uniformMat),
+    entityId,
+    'spotter'
+  );
+  torso.scale.set(1.15, 1, 0.75);
+  torso.position.set(0, 1.14, -0.08);
+  torso.rotation.x = 0.12;
+  soldier.add(torso);
+  hitboxes.push(torso);
+
+  const plateCarrier = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.58, 0.44), vestMat);
+  plateCarrier.position.set(0, 1.16, -0.05);
+  plateCarrier.rotation.x = 0.12;
+  soldier.add(plateCarrier);
+
+  for (const px of [-0.17, 0, 0.17]) {
+    const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.2, 0.1), gearMat);
+    pouch.position.set(px, 1.05, 0.2);
+    soldier.add(pouch);
+  }
+
+  // Desert shemagh scarf / tactical collar & cape tail
+  const scarfCollar = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.08, 6, 10), scarfMat);
+  scarfCollar.rotation.x = Math.PI / 2 + 0.12;
+  scarfCollar.position.set(0, 1.5, -0.02);
+  soldier.add(scarfCollar);
+
+  const scarfTail = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.46, 0.08), scarfMat);
+  scarfTail.position.set(0, 1.24, -0.32);
+  scarfTail.rotation.x = 0.28;
+  soldier.add(scarfTail);
+
+  // Sculpted tactical helmet + brim + NVG/visor goggles
+  const head = tagHitbox(
+    new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), uniformMat),
+    entityId,
+    'spotter'
+  );
+  head.position.set(0, 1.72, 0.02);
+  soldier.add(head);
+  hitboxes.push(head);
+
+  const helmetDome = new THREE.Mesh(
+    new THREE.SphereGeometry(0.27, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.62),
+    gearMat
+  );
+  helmetDome.position.set(0, 1.76, 0.01);
+  soldier.add(helmetDome);
+
+  const goggles = new THREE.Mesh(
+    new THREE.BoxGeometry(0.32, 0.12, 0.14),
+    new THREE.MeshBasicMaterial({ color: visorColorHex, toneMapped: false })
+  );
+  goggles.position.set(0, 1.72, 0.24);
+  soldier.add(goggles);
+
+  // Articulated shoulders, upper arms & forearms matched to weapon pose
+  for (const sx of [-1, 1]) {
+    const pauldron = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 8), vestMat);
+    pauldron.position.set(sx * 0.36, 1.4, -0.05);
+    soldier.add(pauldron);
+
+    const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.075, 0.42, 8), uniformMat);
+    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.065, 0.4, 8), uniformMat);
+
+    if (pose === 'rpg') {
+      if (sx > 0) {
+        // Right arm raised holding RPG trigger grip on right shoulder
+        upperArm.position.set(0.4, 1.48, 0.12);
+        upperArm.rotation.set(Math.PI / 2 - 0.35, 0, -0.15);
+        forearm.position.set(0.42, 1.62, 0.38);
+        forearm.rotation.set(Math.PI / 2 - 0.4, 0, 0);
+      } else {
+        // Left arm braced across chest supporting RPG tube
+        upperArm.position.set(-0.34, 1.32, 0.14);
+        upperArm.rotation.set(Math.PI / 2 - 0.1, -0.45, 0);
+        forearm.position.set(0.02, 1.46, 0.42);
+        forearm.rotation.set(Math.PI / 2 - 0.25, -0.95, 0);
+      }
+    } else if (pose === 'rifle') {
+      upperArm.position.set(sx * 0.34, 1.28, 0.12);
+      upperArm.rotation.set(Math.PI / 2 - 0.25, sx * -0.25, 0);
+      forearm.position.set(sx > 0 ? 0.22 : 0.05, 1.24, 0.44);
+      forearm.rotation.set(Math.PI / 2, sx > 0 ? 0.1 : -0.48, 0);
+    } else {
+      // Spotter holding binoculars
+      upperArm.position.set(sx * 0.34, 1.38, 0.14);
+      upperArm.rotation.set(Math.PI / 2 - 0.3, sx * -0.2, 0);
+      forearm.position.set(sx * 0.22, 1.54, 0.36);
+      forearm.rotation.set(Math.PI / 2 - 0.45, sx * -0.35, 0);
+    }
+
+    soldier.add(upperArm);
+    soldier.add(forearm);
+  }
+
+  return soldier;
+}
+
+/**
+ * High-detail 3D Articulated Cliffside RPG Spotter Nest:
+ * Curved sandbag & angled steel-plate AT nest, kneeling 3D RPG gunner holding
+ * a detailed RPG-7 launcher with finned PG-7 warhead & flared exhaust bell,
+ * adjacent crouched Spotter teammate on a tripod rangefinder, volumetric crimson laser beam,
+ * and generous invisible counter-snipe collider.
  */
 export function createRpgSpotterMesh(entityId: string): VehicleMeshHandle {
   const group = new THREE.Group();
   const hitboxes: THREE.Mesh[] = [];
   const weakRecords: WeakMatRecord[] = [];
 
-  const bodyMat = new THREE.MeshStandardMaterial({
-    color: 0x332c28,
-    roughness: 0.75,
-    metalness: 0.22,
+  const sandbagMat = new THREE.MeshStandardMaterial({
+    color: 0x8e7c62,
+    roughness: 0.92,
+    metalness: 0.05,
+  });
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: 0x3b3e45,
+    roughness: 0.5,
+    metalness: 0.72,
+  });
+  const uniformMat = new THREE.MeshStandardMaterial({
+    color: 0x3c342e,
+    roughness: 0.76,
+    metalness: 0.18,
     emissive: 0x420e0a,
-    emissiveIntensity: 0.4,
+    emissiveIntensity: 0.35,
   });
   weakRecords.push({
-    mat: bodyMat,
+    mat: uniformMat,
     baseEmissive: 0x420e0a,
-    baseIntensity: 0.4,
+    baseIntensity: 0.35,
     thermalColor: 0xffb300,
     thermalIntensity: 3.5,
   });
 
   const vestMat = new THREE.MeshStandardMaterial({
-    color: 0x5c3626,
-    roughness: 0.65,
-    metalness: 0.3,
+    color: 0x7a2a20, // hostile crimson-rust plate carrier
+    roughness: 0.6,
+    metalness: 0.28,
+    emissive: 0x360804,
+    emissiveIntensity: 0.3,
+  });
+  weakRecords.push({
+    mat: vestMat,
+    baseEmissive: 0x360804,
+    baseIntensity: 0.3,
+    thermalColor: 0xff8800,
+    thermalIntensity: 3.5,
   });
 
-  for (const sx of [-0.28, 0.28]) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.34, 1.05, 0.38), bodyMat);
-    leg.position.set(sx, 0.52, 0);
-    group.add(leg);
-  }
+  const gearMat = new THREE.MeshStandardMaterial({
+    color: 0x242322,
+    roughness: 0.52,
+    metalness: 0.58,
+  });
+  const scarfMat = new THREE.MeshStandardMaterial({
+    color: 0xa63c28,
+    roughness: 0.88,
+    metalness: 0.05,
+  });
 
-  const torso = tagHitbox(
-    new THREE.Mesh(new THREE.BoxGeometry(1.12, 1.15, 0.78), bodyMat),
+  // 1. Sandbag & steel-plate cliffside sniper/AT nest
+  buildSandbagNest(group, sandbagMat, steelMat, true);
+
+  // Spare PG-7 warhead wooden ammo crate beside nest
+  const crateMat = new THREE.MeshStandardMaterial({ color: 0x524632, roughness: 0.82, metalness: 0.12 });
+  const ammoCrate = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.42, 0.5), crateMat);
+  ammoCrate.position.set(1.15, 0.21, -0.2);
+  ammoCrate.rotation.y = 0.28;
+  group.add(ammoCrate);
+
+  // 2. Primary Kneeling 3D RPG Gunner (scaled 1.25x for crisp sniper readability at 180m+)
+  const rpgGunner = buildArticulatedKneelingSoldier(
+    entityId,
+    uniformMat,
+    vestMat,
+    gearMat,
+    scarfMat,
+    0xff2238,
+    hitboxes,
+    'rpg'
+  );
+  rpgGunner.scale.setScalar(1.22);
+  rpgGunner.position.set(0.32, 0, -0.08);
+  group.add(rpgGunner);
+
+  // 3. Detailed RPG-7 Launcher on Gunner's right shoulder
+  const rpgGroup = new THREE.Group();
+  rpgGroup.position.set(0.85, 2.08, 0.18);
+
+  const tubeMat = new THREE.MeshStandardMaterial({ color: 0x2c302c, roughness: 0.45, metalness: 0.72 });
+  const heatShieldMat = new THREE.MeshStandardMaterial({ color: 0x6e472b, roughness: 0.72, metalness: 0.15 });
+  const warheadMat = new THREE.MeshStandardMaterial({ color: 0x4b5c38, roughness: 0.45, metalness: 0.45 });
+  const warheadBandMat = new THREE.MeshBasicMaterial({ color: 0xff3b24, toneMapped: false });
+
+  const mainTube = tagHitbox(
+    new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 2.15, 10), tubeMat),
     entityId,
     'spotter'
   );
-  torso.position.set(0, 1.58, 0);
-  group.add(torso);
-  hitboxes.push(torso);
+  mainTube.rotation.x = Math.PI / 2;
+  rpgGroup.add(mainTube);
+  hitboxes.push(mainTube);
 
-  // Generous invisible collider shell for fair 180m+ cliffside counter-sniping
+  // Wooden/polymer center heat-shield sleeve
+  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.125, 0.78, 10), heatShieldMat);
+  sleeve.rotation.x = Math.PI / 2;
+  sleeve.position.z = 0.05;
+  rpgGroup.add(sleeve);
+
+  // Flared rear exhaust venturi bell
+  const exhaustBell = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.19, 0.42, 10), tubeMat);
+  exhaustBell.rotation.x = Math.PI / 2;
+  exhaustBell.position.z = -1.2;
+  rpgGroup.add(exhaustBell);
+
+  // Conical PG-7 finned warhead protruding from front muzzle
+  const warheadNose = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.56, 10), warheadMat);
+  warheadNose.rotation.x = Math.PI / 2;
+  warheadNose.position.z = 1.48;
+  rpgGroup.add(warheadNose);
+
+  const warheadRear = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.11, 0.28, 10), warheadMat);
+  warheadRear.rotation.x = Math.PI / 2;
+  warheadRear.position.z = 1.12;
+  rpgGroup.add(warheadRear);
+
+  const warheadStripe = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.205, 0.09, 10), warheadBandMat);
+  warheadStripe.rotation.x = Math.PI / 2;
+  warheadStripe.position.z = 1.24;
+  rpgGroup.add(warheadStripe);
+
+  // Side PGO-7 optical sight + bright crimson lens glint
+  const opticMount = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.2, 0.34), gearMat);
+  opticMount.position.set(-0.16, 0.14, 0.32);
+  rpgGroup.add(opticMount);
+
+  const glint = new THREE.Mesh(
+    new THREE.SphereGeometry(0.22, 10, 10),
+    new THREE.MeshBasicMaterial({ color: 0xff1e36, toneMapped: false })
+  );
+  glint.position.set(-0.16, 0.16, 0.54);
+  rpgGroup.add(glint);
+
+  group.add(rpgGroup);
+
+  // 4. Adjacent Crouched Spotter Teammate with Tripod Rangefinder Binoculars
+  const spotterMate = buildArticulatedKneelingSoldier(
+    entityId,
+    uniformMat,
+    vestMat,
+    gearMat,
+    scarfMat,
+    0xff6a24,
+    hitboxes,
+    'spotter'
+  );
+  spotterMate.scale.setScalar(1.12);
+  spotterMate.position.set(-0.78, 0, -0.15);
+  spotterMate.rotation.y = 0.12;
+  group.add(spotterMate);
+
+  // Tripod rangefinder binoculars in front of spotter teammate
+  const tripodGroup = new THREE.Group();
+  tripodGroup.position.set(-0.72, 0, 0.55);
+  for (let i = 0; i < 3; i++) {
+    const a = (i * Math.PI * 2) / 3 + 0.3;
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.025, 1.55, 6), gearMat);
+    leg.position.set(Math.cos(a) * 0.26, 0.72, Math.sin(a) * 0.26);
+    leg.rotation.z = Math.cos(a) * 0.32;
+    leg.rotation.x = -Math.sin(a) * 0.32;
+    tripodGroup.add(leg);
+  }
+  const binoBody = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.2, 0.42), gearMat);
+  binoBody.position.set(0, 1.48, 0);
+  tripodGroup.add(binoBody);
+  const binoLens = new THREE.Mesh(
+    new THREE.SphereGeometry(0.12, 8, 8),
+    new THREE.MeshBasicMaterial({ color: 0xff2842, toneMapped: false })
+  );
+  binoLens.position.set(0, 1.48, 0.24);
+  tripodGroup.add(binoLens);
+  group.add(tripodGroup);
+
+  // Generous invisible collider shell covering both gunner & spotter for fair 180m+ counter-sniping
   addInvisibleCollider(
     group,
-    new THREE.BoxGeometry(2.1, 3.0, 1.8),
-    [0.15, 1.55, 0.15],
+    new THREE.BoxGeometry(2.8, 3.0, 2.2),
+    [-0.1, 1.45, 0.15],
     entityId,
     'spotter',
     hitboxes
   );
 
-  const vest = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.82, 0.84), vestMat);
-  vest.position.set(0, 1.62, 0.02);
-  group.add(vest);
-
-  const rightArm = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 0.85), bodyMat);
-  rightArm.position.set(0.55, 1.9, 0.35);
-  group.add(rightArm);
-
-  const head = tagHitbox(
-    new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 10), bodyMat),
-    entityId,
-    'spotter'
-  );
-  head.position.set(0, 2.52, 0);
-  group.add(head);
-  hitboxes.push(head);
-
-  const launcherMat = new THREE.MeshStandardMaterial({
-    color: 0x3b4736,
-    roughness: 0.45,
-    metalness: 0.65,
-  });
-  const launcher = tagHitbox(
-    new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 2.25, 10), launcherMat),
-    entityId,
-    'spotter'
-  );
-  launcher.rotation.x = Math.PI / 2;
-  launcher.position.set(0.54, 2.02, 0.28);
-  group.add(launcher);
-  hitboxes.push(launcher);
-
-  const warhead = new THREE.Mesh(
-    new THREE.ConeGeometry(0.24, 0.65, 8),
-    new THREE.MeshStandardMaterial({ color: 0x4d5a3b, roughness: 0.5, metalness: 0.4 })
-  );
-  warhead.rotation.x = Math.PI / 2;
-  warhead.position.set(0.54, 2.02, 1.62);
-  group.add(warhead);
-
-  const glint = new THREE.Mesh(
-    new THREE.SphereGeometry(0.28, 10, 10),
-    new THREE.MeshBasicMaterial({ color: 0xff2238, toneMapped: false })
-  );
-  glint.position.set(0.54, 2.12, 1.45);
-  group.add(glint);
-
   const muzzlePoint = new THREE.Object3D();
-  muzzlePoint.position.set(0.54, 2.02, 1.65);
+  muzzlePoint.position.set(0.85, 2.08, 1.85);
   group.add(muzzlePoint);
 
-  const laserGeo = new THREE.CylinderGeometry(0.055, 0.055, 1, 8);
+  const laserGeo = new THREE.CylinderGeometry(0.06, 0.06, 1, 8);
   laserGeo.rotateX(Math.PI / 2);
   laserGeo.translate(0, 0, 0.5);
   const laserMat = new THREE.MeshBasicMaterial({
@@ -1134,7 +1666,7 @@ export function createRpgSpotterMesh(entityId: string): VehicleMeshHandle {
   laserBeam.visible = false;
 
   const targetDot = new THREE.Mesh(
-    new THREE.SphereGeometry(0.24, 8, 8),
+    new THREE.SphereGeometry(0.28, 8, 8),
     new THREE.MeshBasicMaterial({ color: 0xff3b4e, toneMapped: false })
   );
   targetDot.position.set(0, 0, 1.0);
@@ -1342,8 +1874,9 @@ export function createWreckMesh(kind: 'technical' | 'interceptor' | 'roadblock')
 }
 
 /**
- * Roadside Ambush Soldier behind a sandbag/concrete barricade with a bright
- * glowing ground warning flare, armored vest, tactical rifle, and visor glint.
+ * High-detail 3D Kneeling Roadside Ambush Rifleman behind curved sandbag/Jersey cover
+ * with glowing crimson roadside warning flare, articulated plate-carrier body, helmet/visor,
+ * and detailed assault rifle with muzzle point.
  */
 export function createRoadsideSoldierMesh(entityId: string): VehicleMeshHandle {
   const group = new THREE.Group();
@@ -1351,24 +1884,24 @@ export function createRoadsideSoldierMesh(entityId: string): VehicleMeshHandle {
   const weakRecords: WeakMatRecord[] = [];
 
   const sandbagMat = new THREE.MeshStandardMaterial({
-    color: 0x7c6f5b,
+    color: 0x82745e,
     roughness: 0.92,
     metalness: 0.06,
   });
   const concreteMat = new THREE.MeshStandardMaterial({
-    color: 0x55585e,
+    color: 0x585c62,
     roughness: 0.85,
     metalness: 0.15,
   });
-  const bodyMat = new THREE.MeshStandardMaterial({
-    color: 0x2b2928,
-    roughness: 0.65,
-    metalness: 0.35,
+  const uniformMat = new THREE.MeshStandardMaterial({
+    color: 0x2f2b29,
+    roughness: 0.68,
+    metalness: 0.3,
     emissive: 0x3b1008,
     emissiveIntensity: 0.35,
   });
   weakRecords.push({
-    mat: bodyMat,
+    mat: uniformMat,
     baseEmissive: 0x3b1008,
     baseIntensity: 0.35,
     thermalColor: 0xffaa00,
@@ -1376,89 +1909,98 @@ export function createRoadsideSoldierMesh(entityId: string): VehicleMeshHandle {
   });
 
   const vestMat = new THREE.MeshStandardMaterial({
-    color: 0x8f3020,
-    roughness: 0.55,
+    color: 0x992b1e,
+    roughness: 0.52,
     metalness: 0.35,
     emissive: 0x3a0c06,
-    emissiveIntensity: 0.3,
+    emissiveIntensity: 0.32,
   });
   weakRecords.push({
     mat: vestMat,
     baseEmissive: 0x3a0c06,
-    baseIntensity: 0.3,
+    baseIntensity: 0.32,
     thermalColor: 0xffc000,
     thermalIntensity: 3.4,
   });
 
-  // Low concrete + sandbag cover barricade in front
-  const barrier = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.72, 0.45), concreteMat);
-  barrier.position.set(0, 0.36, 0.65);
+  const gearMat = new THREE.MeshStandardMaterial({
+    color: 0x222326,
+    roughness: 0.45,
+    metalness: 0.68,
+  });
+  const scarfMat = new THREE.MeshStandardMaterial({
+    color: 0xb03a24,
+    roughness: 0.88,
+    metalness: 0.05,
+  });
+
+  // Low Jersey concrete barrier + curved sandbag cover
+  const barrier = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.72, 0.48), concreteMat);
+  barrier.position.set(0, 0.36, 0.85);
   group.add(barrier);
 
-  for (let i = -1; i <= 1; i++) {
-    const bag = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.28, 0.36), sandbagMat);
-    bag.position.set(i * 0.58, 0.86, 0.65);
-    group.add(bag);
-  }
+  buildSandbagNest(group, sandbagMat, concreteMat, false);
 
-  // Bright roadside warning flare next to barricade for high visibility
+  // Bright crimson-orange roadside warning flare next to barricade
   const flareGlow = new THREE.Mesh(
-    new THREE.SphereGeometry(0.22, 8, 8),
-    new THREE.MeshBasicMaterial({ color: 0xff5a1f, toneMapped: false })
+    new THREE.SphereGeometry(0.24, 8, 8),
+    new THREE.MeshBasicMaterial({ color: 0xff3b24, toneMapped: false })
   );
-  flareGlow.position.set(-0.92, 0.2, 0.95);
+  flareGlow.position.set(-1.12, 0.22, 1.05);
   group.add(flareGlow);
 
-  // Armored trooper torso & helmet rising above cover
-  const torso = tagHitbox(
-    new THREE.Mesh(new THREE.BoxGeometry(0.88, 1.08, 0.62), bodyMat),
+  // Articulated kneeling 3D rifleman
+  const rifleman = buildArticulatedKneelingSoldier(
     entityId,
-    'spotter'
+    uniformMat,
+    vestMat,
+    gearMat,
+    scarfMat,
+    0xff4228,
+    hitboxes,
+    'rifle'
   );
-  torso.position.set(0, 1.32, 0);
-  group.add(torso);
-  hitboxes.push(torso);
+  rifleman.scale.setScalar(1.2);
+  rifleman.position.set(0, 0, -0.05);
+  group.add(rifleman);
 
-  const vest = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.78, 0.68), vestMat);
-  vest.position.set(0, 1.36, 0.02);
-  group.add(vest);
+  // Detailed Assault Rifle (stock, receiver, curved mag, handguard, barrel, red-dot optic)
+  const rifleGroup = new THREE.Group();
+  rifleGroup.position.set(0.22, 1.48, 0.55);
 
-  const head = tagHitbox(
-    new THREE.Mesh(new THREE.SphereGeometry(0.36, 10, 10), bodyMat),
-    entityId,
-    'spotter'
-  );
-  head.position.set(0, 2.12, 0);
-  group.add(head);
-  hitboxes.push(head);
+  const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.16, 0.72), gearMat);
+  rifleGroup.add(receiver);
 
-  // High-contrast glowing tactical visor glint
-  const visor = new THREE.Mesh(
-    new THREE.BoxGeometry(0.42, 0.16, 0.16),
-    new THREE.MeshBasicMaterial({ color: 0xffb326, toneMapped: false })
-  );
-  visor.position.set(0, 2.14, 0.3);
-  group.add(visor);
+  const stock = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.18, 0.38), gearMat);
+  stock.position.set(0, -0.02, -0.46);
+  rifleGroup.add(stock);
 
-  // Assault rifle resting over sandbags
-  const rifleMat = new THREE.MeshStandardMaterial({
-    color: 0x222326,
-    roughness: 0.4,
-    metalness: 0.8,
-  });
-  const rifle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.18, 1.35), rifleMat);
-  rifle.position.set(0.36, 1.48, 0.58);
-  group.add(rifle);
+  const mag = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.28, 0.14), gearMat);
+  mag.position.set(0, -0.18, 0.12);
+  mag.rotation.x = 0.22;
+  rifleGroup.add(mag);
+
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, 0.78, 8), gearMat);
+  barrel.rotation.x = Math.PI / 2;
+  barrel.position.set(0, 0.02, 0.68);
+  rifleGroup.add(barrel);
+
+  const optic = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.22, 8), gearMat);
+  optic.rotation.x = Math.PI / 2;
+  optic.position.set(0, 0.14, 0.05);
+  rifleGroup.add(optic);
+
+  group.add(rifleGroup);
 
   const muzzlePoint = new THREE.Object3D();
-  muzzlePoint.position.set(0.36, 1.48, 1.32);
+  muzzlePoint.position.set(0.22, 1.5, 1.62);
   group.add(muzzlePoint);
 
   // Generous invisible collider shell for crisp counter-sniping
   addInvisibleCollider(
     group,
-    new THREE.BoxGeometry(2.05, 2.55, 1.8),
-    [0, 1.4, 0.1],
+    new THREE.BoxGeometry(2.15, 2.6, 1.9),
+    [0, 1.38, 0.15],
     entityId,
     'spotter',
     hitboxes
@@ -1757,12 +2299,16 @@ export function createBarricadeChicaneMesh(entityId: string): VehicleMeshHandle 
     group.add(light);
   }
 
+  // Tall hostile crimson flag on center barricade mast
+  const flagPivot = addHostileFlag(group, 0, 1.55, 0, 1.3);
+
   const setThermalHighlight = createThermalController(weakRecords);
 
   return {
     group,
     hitboxes,
     wheels: [],
+    flagPivot,
     setThermalHighlight,
     setGunnerNeutralized() {},
     setTireBlown() {},

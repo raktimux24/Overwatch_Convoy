@@ -71,6 +71,7 @@ export class HazardManager {
 
   private scenario: ScenarioConfig = SCENARIOS.canyon_dusk;
   private clusters: FuelDrumCluster[] = [];
+  private readonly raycastTargets: THREE.Object3D[] = [];
   private nextId = 1;
   private thermalActive = false;
 
@@ -152,12 +153,14 @@ export class HazardManager {
   }
 
   getRaycastTargets(): THREE.Object3D[] {
-    const targets: THREE.Object3D[] = [];
-    for (const c of this.clusters) {
-      if (c.alive) {
-        for (const hb of c.handle.hitboxes) {
-          targets.push(hb);
-        }
+    const targets = this.raycastTargets;
+    targets.length = 0;
+    for (let i = 0; i < this.clusters.length; i++) {
+      const c = this.clusters[i];
+      if (!c.alive) continue;
+      const hitboxes = c.handle.hitboxes;
+      for (let j = 0; j < hitboxes.length; j++) {
+        targets.push(hitboxes[j]);
       }
     }
     return targets;

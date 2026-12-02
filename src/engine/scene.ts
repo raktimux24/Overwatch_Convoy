@@ -383,7 +383,7 @@ function createBiomeSkyDome(spec: BiomeLightingSpec): {
 export function createGameScene(container: HTMLElement): GameSceneHandle {
   const width = container.clientWidth || window.innerWidth;
   const height = container.clientHeight || window.innerHeight;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
@@ -392,6 +392,7 @@ export function createGameScene(container: HTMLElement): GameSceneHandle {
   renderer.setPixelRatio(dpr);
   renderer.setSize(width, height);
   renderer.shadowMap.enabled = true;
+  renderer.shadowMap.autoUpdate = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = BIOME_SPECS.canyon_dusk.exposure;
@@ -436,11 +437,11 @@ export function createGameScene(container: HTMLElement): GameSceneHandle {
   const sunLight = new THREE.DirectionalLight(initialSpec.sunColor, initialSpec.sunIntensity);
   sunLight.position.copy(sunOffset);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.width = 2048;
-  sunLight.shadow.mapSize.height = 2048;
+  sunLight.shadow.mapSize.width = 1024;
+  sunLight.shadow.mapSize.height = 1024;
   sunLight.shadow.camera.near = 20;
-  sunLight.shadow.camera.far = 480;
-  const shadowExtent = 135;
+  sunLight.shadow.camera.far = 460;
+  const shadowExtent = 120;
   sunLight.shadow.camera.left = -shadowExtent;
   sunLight.shadow.camera.right = shadowExtent;
   sunLight.shadow.camera.top = shadowExtent;
@@ -458,7 +459,7 @@ export function createGameScene(container: HTMLElement): GameSceneHandle {
   const placeholderCam = new THREE.PerspectiveCamera(60, width / Math.max(1, height), 0.1, 2800);
   const renderPass = new RenderPass(scene, placeholderCam);
   const bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(width, height),
+    new THREE.Vector2(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5))),
     initialSpec.bloomStrength,
     0.35,
     initialSpec.bloomThreshold
@@ -531,12 +532,15 @@ export function createGameScene(container: HTMLElement): GameSceneHandle {
   const resize = (w?: number, h?: number): void => {
     const nextW = w ?? (container.clientWidth || window.innerWidth);
     const nextH = h ?? (container.clientHeight || window.innerHeight);
-    const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
+    const nextDpr = Math.min(window.devicePixelRatio || 1, 1.5);
     renderer.setPixelRatio(nextDpr);
     renderer.setSize(nextW, nextH);
     composer.setPixelRatio(nextDpr);
     composer.setSize(nextW, nextH);
-    bloomPass.resolution.set(nextW, nextH);
+    bloomPass.resolution.set(
+      Math.max(1, Math.floor(nextW * 0.5)),
+      Math.max(1, Math.floor(nextH * 0.5))
+    );
   };
 
   const dispose = (): void => {

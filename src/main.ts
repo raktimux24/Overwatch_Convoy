@@ -128,13 +128,16 @@ function bootstrap(): void {
   let vehiclesDestroyed = 0;
   let spottersEliminated = 0;
 
-  // Performance / FPS smoothing
+  // Performance / FPS smoothing & adaptive guard
   let fpsSmoothed = 60;
+  let lowFpsDuration = 0;
+  let pixelRatioSteppedDown = false;
   let elapsedSeconds = 0;
   let rangefinderFrameCounter = 0;
   let cachedRangeMeters: number | null = null;
 
   const tempAimRay = new THREE.Ray();
+  const rangeTargets: THREE.Object3D[] = [];
 
   function getScoreMultiplier(): number {
     const diffMult = settings.difficulty === 'veteran' ? VETERAN_SCORE_MULT : 1.0;
@@ -779,6 +782,9 @@ function bootstrap(): void {
     const w = window.innerWidth;
     const h = Math.max(1, window.innerHeight);
     gameScene.resize(w, h);
+    if (pixelRatioSteppedDown) {
+      gameScene.renderer.setPixelRatio(1.0);
+    }
     overwatchCam.setAspect(w / h);
   });
 
@@ -842,6 +848,21 @@ function bootstrap(): void {
     fpsSmoothed = fpsSmoothed * 0.9 + instantFps * 0.1;
 
     if (phase === 'playing') {
+      // Automatic adaptive performance guard: step down DPR to 1.0 if FPS < 45 for 2s
+      if (!pixelRatioSteppedDown) {
+        if (fpsSmoothed < 45) {
+          lowFpsDuration += rawDt;
+          if (lowFpsDuration >= 2.0) {
+            pixelRatioSteppedDown = true;
+            if (gameScene.renderer.getPixelRatio() > 1.0) {
+              gameScene.renderer.setPixelRatio(1.0);
+            }
+          }
+        } else {
+          lowFpsDuration = 0;
+        }
+      }
+
       const scenario = getActiveScenario();
       const rifle = getActiveRifle();
 
@@ -953,15 +974,24 @@ function bootstrap(): void {
       const speedNorm = Math.min(1, convoy.getSpeed() / Math.max(1, scenario.convoySpeed));
       sound.windUpdate(0.45 + speedNorm * 0.4, scoped);
 
-      // Rangefinder & Lead Pip
+      // Rangefinder & Lead Pip (zero-allocation target reuse; 2-frame cadence scoped, 3-frame unscoped)
       const aimRay = overwatchCam.getAimRay(tempAimRay);
-      rangefinderFrameCounter = (rangefinderFrameCounter + 1) % 2;
+      const rangeInterval = scoped ? 2 : 3;
+      rangefinderFrameCounter = (rangefinderFrameCounter + 1) % rangeInterval;
       if (rangefinderFrameCounter === 0) {
-        const rangeTargets: THREE.Object3D[] = [
-          ...enemies.getRaycastTargets(),
-          ...hazards.getRaycastTargets(),
-          ...canyon.getTerrainMeshes(),
-        ];
+        rangeTargets.length = 0;
+        const enemyTargets = enemies.getRaycastTargets();
+        for (let i = 0; i < enemyTargets.length; i++) {
+          rangeTargets.push(enemyTargets[i]);
+        }
+        const hazardTargets = hazards.getRaycastTargets();
+        for (let i = 0; i < hazardTargets.length; i++) {
+          rangeTargets.push(hazardTargets[i]);
+        }
+        const terrainTargets = canyon.getTerrainMeshes();
+        for (let i = 0; i < terrainTargets.length; i++) {
+          rangeTargets.push(terrainTargets[i]);
+        }
         cachedRangeMeters = ballistics.getRangefinderDistance(aimRay, rangeTargets);
       }
 

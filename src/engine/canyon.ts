@@ -177,6 +177,7 @@ export class CanyonPool {
   private readonly scene: THREE.Scene;
   private readonly highway: HighwaySpline;
   private readonly chunks: CanyonChunk[] = [];
+  private readonly cachedTerrainMeshes: THREE.Object3D[] = [];
   private readonly tunnelGroup: THREE.Group;
   private readonly gantryLights: [THREE.PointLight, THREE.PointLight];
   private readonly dustPoints: THREE.Points;
@@ -357,6 +358,7 @@ export class CanyonPool {
     for (let i = 0; i < CHUNK_COUNT; i++) {
       const chunk = this.createChunk();
       this.chunks.push(chunk);
+      this.cachedTerrainMeshes.push(chunk.roadMesh, chunk.leftWallMesh, chunk.rightWallMesh);
       this.scene.add(chunk.group);
     }
 
@@ -564,11 +566,19 @@ export class CanyonPool {
 
   private createChunk(): CanyonChunk {
     const group = new THREE.Group();
+    group.matrixAutoUpdate = false;
+    group.updateMatrix();
+
+    const freezeStatic = (obj: THREE.Object3D): void => {
+      obj.matrixAutoUpdate = false;
+      obj.updateMatrix();
+    };
 
     const roadGeo = this.allocateRibbonGeometry(4);
     const roadMesh = new THREE.Mesh(roadGeo, this.roadMat);
     roadMesh.receiveShadow = true;
     roadMesh.frustumCulled = false;
+    freezeStatic(roadMesh);
     group.add(roadMesh);
 
     const leftWallGeo = this.allocateRibbonGeometry(LEFT_PROFILE.length);
@@ -576,6 +586,7 @@ export class CanyonPool {
     leftWallMesh.castShadow = true;
     leftWallMesh.receiveShadow = true;
     leftWallMesh.frustumCulled = false;
+    freezeStatic(leftWallMesh);
     group.add(leftWallMesh);
 
     const rightWallGeo = this.allocateRibbonGeometry(RIGHT_PROFILE.length);
@@ -583,48 +594,57 @@ export class CanyonPool {
     rightWallMesh.castShadow = true;
     rightWallMesh.receiveShadow = true;
     rightWallMesh.frustumCulled = false;
+    freezeStatic(rightWallMesh);
     group.add(rightWallMesh);
 
     const boulders = new THREE.InstancedMesh(this.boulderGeo, this.boulderMat, BOULDERS_PER_CHUNK);
     boulders.castShadow = true;
     boulders.receiveShadow = true;
     boulders.frustumCulled = false;
+    freezeStatic(boulders);
     group.add(boulders);
 
     const spires = new THREE.InstancedMesh(this.spireGeo, this.spireMat, SPIRES_PER_CHUNK);
     spires.castShadow = true;
     spires.receiveShadow = true;
     spires.frustumCulled = false;
+    freezeStatic(spires);
     group.add(spires);
 
     const barriers = new THREE.InstancedMesh(this.barrierGeo, this.barrierMat, BARRIERS_PER_CHUNK);
     barriers.castShadow = true;
     barriers.receiveShadow = true;
     barriers.frustumCulled = false;
+    freezeStatic(barriers);
     group.add(barriers);
 
     const guardPosts = new THREE.InstancedMesh(this.postGeo, this.steelMat, GUARDRAIL_POSTS_PER_CHUNK);
     guardPosts.castShadow = true;
     guardPosts.frustumCulled = false;
+    freezeStatic(guardPosts);
     group.add(guardPosts);
 
     const solarMarkers = new THREE.InstancedMesh(this.markerGeo, this.markerMat, MARKERS_PER_CHUNK);
     solarMarkers.frustumCulled = false;
+    freezeStatic(solarMarkers);
     group.add(solarMarkers);
 
     const mileposts = new THREE.InstancedMesh(this.milepostGeo, this.milepostMat, MILEPOSTS_PER_CHUNK);
     mileposts.castShadow = true;
     mileposts.frustumCulled = false;
+    freezeStatic(mileposts);
     group.add(mileposts);
 
     const flares = new THREE.InstancedMesh(this.flareGeo, this.flareMat, FLARES_PER_CHUNK);
     flares.frustumCulled = false;
     flares.visible = false;
+    freezeStatic(flares);
     group.add(flares);
 
     const lavaStrips = new THREE.InstancedMesh(this.lavaGeo, this.lavaMat, LAVA_STRIPS_PER_CHUNK);
     lavaStrips.frustumCulled = false;
     lavaStrips.visible = false;
+    freezeStatic(lavaStrips);
     group.add(lavaStrips);
 
     const dragonsTeeth = new THREE.InstancedMesh(
@@ -636,24 +656,29 @@ export class CanyonPool {
     dragonsTeeth.receiveShadow = true;
     dragonsTeeth.frustumCulled = false;
     dragonsTeeth.visible = false;
+    freezeStatic(dragonsTeeth);
     group.add(dragonsTeeth);
 
     const scrub = new THREE.InstancedMesh(this.scrubGeo, this.scrubMat, SCRUB_PER_CHUNK);
     scrub.castShadow = true;
     scrub.receiveShadow = true;
     scrub.frustumCulled = false;
+    freezeStatic(scrub);
     group.add(scrub);
 
     const dashes = new THREE.InstancedMesh(this.dashGeo, this.dashMat, DASHES_PER_CHUNK);
     dashes.receiveShadow = true;
     dashes.frustumCulled = false;
+    freezeStatic(dashes);
     group.add(dashes);
 
     const { group: gantry, floodlights: gantryFloodlights } = this.createOverheadGantry();
     gantry.visible = false;
+    freezeStatic(gantry);
     group.add(gantry);
 
     const rimTower = this.createRimCommTower();
+    freezeStatic(rimTower);
     group.add(rimTower);
 
     return {
@@ -1253,6 +1278,8 @@ export class CanyonPool {
       chunk.gantryFloodlights.visible = useFloodlights;
       chunk.gantry.position.copy(this._p);
       chunk.gantry.lookAt(this._p.x + this._t.x, this._p.y + this._t.y, this._p.z + this._t.z);
+      chunk.gantry.updateMatrix();
+      chunk.gantry.updateMatrixWorld(true);
     } else {
       chunk.gantry.visible = false;
       chunk.gantryFloodlights.visible = false;
@@ -1344,6 +1371,8 @@ export class CanyonPool {
       this._p.z - this._r.z * (halfRoad + 44)
     );
     chunk.rimTower.rotation.y = hash2D(chunkIndex, 7.3) * Math.PI * 2;
+    chunk.rimTower.updateMatrix();
+    chunk.rimTower.updateMatrixWorld(true);
 
     // 6. Angular craggy mesa rock slabs along shoulders & ledges (flat-topped, never spherical)
     for (let i = 0; i < BOULDERS_PER_CHUNK; i++) {
@@ -1432,11 +1461,7 @@ export class CanyonPool {
   }
 
   public getTerrainMeshes(): THREE.Object3D[] {
-    const meshes: THREE.Object3D[] = [];
-    for (const chunk of this.chunks) {
-      meshes.push(chunk.roadMesh, chunk.leftWallMesh, chunk.rightWallMesh);
-    }
-    return meshes;
+    return this.cachedTerrainMeshes;
   }
 
   public dispose(): void {

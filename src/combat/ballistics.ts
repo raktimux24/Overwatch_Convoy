@@ -57,12 +57,14 @@ export class BallisticsSystem {
   private rifle: RifleConfig = RIFLES.m24_tactical;
 
   private projectiles: ActiveProjectile[] = [];
+  private readonly combinedTargets: THREE.Object3D[] = [];
   private readonly raycaster = new THREE.Raycaster();
   private readonly segDir = new THREE.Vector3();
   private readonly nextPos = new THREE.Vector3();
   private readonly sideVec = new THREE.Vector3();
   private readonly upVec = new THREE.Vector3(0, 1, 0);
   private readonly muzzlePos = new THREE.Vector3();
+  private readonly lookTarget = new THREE.Vector3();
   private readonly tracerGeo = new THREE.BoxGeometry(0.11, 0.11, 2.2);
   private readonly tracerMat = new THREE.MeshBasicMaterial({
     color: 0xfff1b5,
@@ -133,11 +135,15 @@ export class BallisticsSystem {
     });
     const trailMesh = new THREE.Mesh(trailGeo, trailMat);
     trailMesh.frustumCulled = false;
+    trailMesh.matrixAutoUpdate = false;
     this.scene.add(trailMesh);
 
     const tracerHead = new THREE.Mesh(this.tracerGeo, this.tracerMat);
+    tracerHead.matrixAutoUpdate = false;
     tracerHead.position.copy(visualStart);
-    tracerHead.lookAt(visualStart.clone().add(dirNorm));
+    this.lookTarget.copy(visualStart).add(dirNorm);
+    tracerHead.lookAt(this.lookTarget);
+    tracerHead.updateMatrix();
     this.scene.add(tracerHead);
 
     this.projectiles.push({
@@ -179,10 +185,11 @@ export class BallisticsSystem {
 
     const enemyTargets = this.enemies.getRaycastTargets();
     const hazardTargets = this.hazards.getRaycastTargets();
-    const combinedTargets: THREE.Object3D[] = [];
-    for (const t of enemyTargets) combinedTargets.push(t);
-    for (const t of hazardTargets) combinedTargets.push(t);
-    for (const t of terrainTargets) combinedTargets.push(t);
+    const combinedTargets = this.combinedTargets;
+    combinedTargets.length = 0;
+    for (let j = 0; j < enemyTargets.length; j++) combinedTargets.push(enemyTargets[j]);
+    for (let j = 0; j < hazardTargets.length; j++) combinedTargets.push(hazardTargets[j]);
+    for (let j = 0; j < terrainTargets.length; j++) combinedTargets.push(terrainTargets[j]);
 
     const subDt = clampedDt / SUB_STEPS_PER_FRAME;
 
@@ -232,7 +239,9 @@ export class BallisticsSystem {
 
         if (p.alive) {
           p.tracerHead.position.copy(p.position);
-          p.tracerHead.lookAt(this.nextPos.copy(p.position).add(p.velocity));
+          this.nextPos.copy(p.position).add(p.velocity);
+          p.tracerHead.lookAt(this.nextPos);
+          p.tracerHead.updateMatrix();
         } else {
           p.tracerHead.visible = false;
         }

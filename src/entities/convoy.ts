@@ -34,9 +34,10 @@ interface AlliedVehicle {
   chassisMaterials: THREE.MeshStandardMaterial[];
   originalColors: THREE.Color[];
   headlights: THREE.Object3D[];
-  beaconMesh?: THREE.Mesh;
+  beaconMeshes: THREE.Mesh[];
   beaconLight?: THREE.PointLight;
   radarMast?: THREE.Object3D;
+  turret?: THREE.Object3D;
   damageFlashTimer: number;
   smokeTimer: number;
   dustTimer: number;
@@ -54,12 +55,13 @@ export interface AliveConvoyVehicle {
 const PUFF_POOL_PER_VEHICLE = 10;
 
 /**
- * Manages the 3 high-detail allied military convoy vehicles along the highway:
- * - Vanguard (+22m): armored recon buggy with armor PBR, grille slats, mirrors, stowage, rotating radar pod
- * - Command Rig (0m VIP): heavy 6x6 armored carrier with glowing cyan VIP core, roof crates & pulsing beacon
- * - Rear Guard (-22m): medium armored APC with reactive skirts, twin autocannon turret & spare wheel
- * All vehicles feature grounded contact shadows, soft-gradient additive volumetric headlight beams,
- * asphalt headlight pools, glowing taillights, and rear-wheel desert dust wakes.
+ * Manages the 3 clearly differentiated allied military convoy vehicles:
+ * - Vanguard (+22m): Low-slung fast recon buggy with emerald-green NATO stripes (#34d399),
+ *   angled roll-cage exo-frame, exposed twin front shock struts, 45° rear spare rack, fast radar dish.
+ * - Command Rig (0m VIP): Towering 6x6 heavy carrier (~1.5x taller & longer) with bright cyan-blue
+ *   VIP trim (#38bdf8), glowing cyan roof core/satcom dome, side comms-pod blisters, sweeping strobe bar.
+ * - Rear Guard (-22m): Wide squat armored APC with gold-amber chevron stripes (#f5a623), sloped glacis
+ *   armor skirts, 360° rotating twin-barrel autocannon turret, rear blast doors & twin exhaust stacks.
  */
 export class ConvoyManager {
   private readonly scene: THREE.Scene;
@@ -97,7 +99,11 @@ export class ConvoyManager {
     this.reset();
   }
 
-  private createArmorMaterial(hex: number, roughness = 0.62, metalness = 0.44): THREE.MeshStandardMaterial {
+  private createArmorMaterial(
+    hex: number,
+    roughness = 0.62,
+    metalness = 0.44
+  ): THREE.MeshStandardMaterial {
     return new THREE.MeshStandardMaterial({
       color: hex,
       map: this.armorTex.map,
@@ -153,9 +159,9 @@ export class ConvoyManager {
     group.add(back);
 
     const slatMat = new THREE.MeshStandardMaterial({
-      color: 0x5c646d,
-      roughness: 0.42,
-      metalness: 0.78,
+      color: 0x6c757f,
+      roughness: 0.38,
+      metalness: 0.8,
     });
     const slatGeo = new THREE.BoxGeometry(width - 0.08, 0.045, 0.12);
     for (let i = 0; i < slatCount; i++) {
@@ -223,7 +229,7 @@ export class ConvoyManager {
     const rimGeo = new THREE.CylinderGeometry(radius * 0.58, radius * 0.58, width + 0.04, 12);
     rimGeo.rotateZ(Math.PI * 0.5);
     const rimMat = new THREE.MeshStandardMaterial({
-      color: 0x7b8691,
+      color: 0x86929e,
       roughness: 0.34,
       metalness: 0.78,
       envMapIntensity: 1.3,
@@ -242,11 +248,6 @@ export class ConvoyManager {
     return wheel;
   }
 
-  /**
-   * Builds bright emissive headlights paired with silky alpha-faded additive volumetric
-   * light beams (crossed planes, zero blocky wedge edges) + a soft illuminated light pool
-   * projected onto the asphalt ahead of the vehicle.
-   */
   private addHeadlightsWithSoftBeams(
     group: THREE.Group,
     xSpread: number,
@@ -255,7 +256,6 @@ export class ConvoyManager {
   ): THREE.Object3D[] {
     const bulbGeo = new THREE.BoxGeometry(0.46, 0.22, 0.14);
 
-    // Crossed alpha-faded beam planes starting at z=0 and extending +9.5m forward
     const beamLen = 9.5;
     const beamWidth = 2.6;
     const horizBeamGeo = new THREE.PlaneGeometry(beamWidth, beamLen);
@@ -292,14 +292,13 @@ export class ConvoyManager {
 
       const beamGroup = new THREE.Group();
       beamGroup.position.set(side * xSpread, y - 0.05, zFront + 0.08);
-      beamGroup.rotation.x = 0.095; // Pitch gently down toward asphalt
+      beamGroup.rotation.x = 0.095;
       beamGroup.add(new THREE.Mesh(horizBeamGeo, beamMat));
       beamGroup.add(new THREE.Mesh(vertBeamGeo, beamMat));
       group.add(beamGroup);
       objs.push(beamGroup);
     }
 
-    // Soft warm headlight illumination pool projected flat on the asphalt ahead
     const poolMat = new THREE.MeshBasicMaterial({
       map: this.poolTex,
       color: 0xffe2a0,
@@ -360,131 +359,176 @@ export class ConvoyManager {
   }
 
   /**
-   * Lead Scout (Vanguard): sleek armored recon buggy with radiator grille, bullbar,
-   * side mirrors, mudguards, roof stowage crate, rotating radar pod, and soft headlights.
+   * 1. Lead Scout (Vanguard): Sleek, low-slung fast recon buggy with bright emerald-green
+   * NATO tactical stripes (#34d399), glowing green roof IFF beacon, angled roll-cage exo-frame,
+   * exposed twin front suspension shock struts, rear spare wheel on a 45° rack, and fast radar dish.
    */
   private createVanguard(): AlliedVehicle {
     const group = new THREE.Group();
     group.name = 'convoy-vanguard';
 
-    const bodyMat = this.createArmorMaterial(0x5a6e63, 0.62, 0.42);
-    const trimMat = this.createArmorMaterial(0x2e383d, 0.52, 0.58);
-    const crateMat = this.createArmorMaterial(0x6e6049, 0.76, 0.18);
+    const bodyMat = this.createArmorMaterial(0x435c54, 0.58, 0.44);
+    const trimMat = this.createArmorMaterial(0x232d30, 0.48, 0.64);
     const glassMat = this.createTintedGlassMaterial();
+    const emeraldStripeMat = new THREE.MeshStandardMaterial({
+      color: 0x34d399,
+      emissive: 0x059669,
+      emissiveIntensity: 0.85,
+      roughness: 0.35,
+      metalness: 0.25,
+    });
+    const emeraldBeaconMat = new THREE.MeshStandardMaterial({
+      color: 0x6ee7b7,
+      emissive: 0x34d399,
+      emissiveIntensity: 3.2,
+      roughness: 0.18,
+    });
+    const shockSpringMat = new THREE.MeshStandardMaterial({
+      color: 0x34d399,
+      roughness: 0.35,
+      metalness: 0.72,
+    });
+    const chromeMat = new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1,
+      roughness: 0.2,
+      metalness: 0.9,
+    });
 
-    this.addContactShadow(group, 3.4, 6.4);
+    this.addContactShadow(group, 3.3, 6.2);
 
-    const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.88, 5.3), bodyMat);
-    chassis.position.set(0, 1.05, 0);
+    // Low-slung sleek buggy tub & tapered nose hood
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.68, 5.1), bodyMat);
+    chassis.position.set(0, 0.92, 0);
     chassis.castShadow = true;
     chassis.receiveShadow = true;
     group.add(chassis);
 
-    const hood = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.35, 1.65), bodyMat);
-    hood.position.set(0, 1.56, 1.6);
-    hood.rotation.x = 0.14;
+    const hood = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.3, 1.85), bodyMat);
+    hood.position.set(0, 1.36, 1.55);
+    hood.rotation.x = 0.16;
     hood.castShadow = true;
     group.add(hood);
 
-    this.addRadiatorGrille(group, 1.15, 1.14, 2.66, 4);
-
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.88, 2.55), bodyMat);
-    cabin.position.set(0, 1.88, -0.22);
-    cabin.castShadow = true;
-    group.add(cabin);
-
-    const roofRack = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.14, 1.85), trimMat);
-    roofRack.position.set(0, 2.38, -0.3);
-    group.add(roofRack);
-
-    // Roof equipment stowage crate
-    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.28, 0.86), crateMat);
-    crate.position.set(-0.48, 2.58, 0.05);
-    group.add(crate);
-
-    // Compact amber roof strobe bar
-    const strobeBar = new THREE.Mesh(
-      new THREE.BoxGeometry(0.82, 0.12, 0.18),
-      new THREE.MeshStandardMaterial({
-        color: 0xffd27a,
-        emissive: 0xff9e2c,
-        emissiveIntensity: 2.2,
-      })
-    );
-    strobeBar.position.set(0, 2.48, 0.65);
-    group.add(strobeBar);
-
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.52, 0.18), glassMat);
-    visor.position.set(0, 1.9, 1.09);
-    visor.rotation.x = -0.35;
-    group.add(visor);
-
-    this.addSideMirrors(group, 1.04, 1.82, 0.88, trimMat);
+    // Bright emerald NATO hood stripe + side livery stripes
+    const hoodStripe = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.06, 1.75), emeraldStripeMat);
+    hoodStripe.position.set(0, 1.52, 1.55);
+    hoodStripe.rotation.x = 0.16;
+    group.add(hoodStripe);
 
     for (const side of [-1, 1]) {
-      const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.42, 1.45), glassMat);
-      sideGlass.position.set(side * 1.04, 1.92, -0.15);
-      group.add(sideGlass);
+      const flankStripe = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.2, 3.6), emeraldStripeMat);
+      flankStripe.position.set(side * 1.07, 1.06, -0.1);
+      group.add(flankStripe);
 
-      for (const fz of [1.65, -1.65]) {
-        const fender = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.24, 1.42), trimMat);
-        fender.position.set(side * 1.25, 1.25, fz);
+      // Exposed twin front coilover suspension shock struts!
+      const shockRod = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.95, 8), chromeMat);
+      shockRod.position.set(side * 1.04, 1.02, 1.78);
+      shockRod.rotation.z = side * 0.28;
+      group.add(shockRod);
+
+      const shockCoil = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.11, 0.11, 0.45, 8),
+        shockSpringMat
+      );
+      shockCoil.position.set(side * 1.0, 1.12, 1.78);
+      shockCoil.rotation.z = side * 0.28;
+      group.add(shockCoil);
+
+      // Compact flared fenders
+      for (const fz of [1.72, -1.68]) {
+        const fender = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.18, 1.25), trimMat);
+        fender.position.set(side * 1.22, 1.24, fz);
         group.add(fender);
-
-        // Mudguard flap behind each wheel
-        const flap = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.45, 0.08), trimMat);
-        flap.position.set(side * 1.26, 0.65, fz - 0.72);
-        group.add(flap);
       }
     }
 
-    // Front heavy push bullbar with twin vertical uprights
-    const bullbar = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.52, 0.32), trimMat);
-    bullbar.position.set(0, 1.0, 2.78);
-    group.add(bullbar);
-    for (const bx of [-0.62, 0.62]) {
-      const upright = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.74, 0.24), trimMat);
-      upright.position.set(bx, 1.18, 2.86);
-      group.add(upright);
+    this.addRadiatorGrille(group, 1.05, 0.96, 2.57, 3);
+
+    // Compact low armored cockpit
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.72, 2.15), bodyMat);
+    cabin.position.set(0, 1.62, -0.15);
+    cabin.castShadow = true;
+    group.add(cabin);
+
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.46, 0.16), glassMat);
+    visor.position.set(0, 1.64, 0.94);
+    visor.rotation.x = -0.45;
+    group.add(visor);
+
+    // Angled tubular roll-cage exo-frame arching over cockpit
+    const tubeGeoFront = new THREE.CylinderGeometry(0.065, 0.065, 1.35, 8);
+    const tubeGeoTop = new THREE.CylinderGeometry(0.065, 0.065, 2.35, 8);
+    const tubeGeoRear = new THREE.CylinderGeometry(0.065, 0.065, 1.65, 8);
+    for (const side of [-1, 1]) {
+      const aPillar = new THREE.Mesh(tubeGeoFront, trimMat);
+      aPillar.position.set(side * 0.92, 1.74, 1.0);
+      aPillar.rotation.x = -0.48;
+      group.add(aPillar);
+
+      const roofRail = new THREE.Mesh(tubeGeoTop, emeraldStripeMat);
+      roofRail.rotation.x = Math.PI * 0.5;
+      roofRail.position.set(side * 0.92, 2.12, -0.25);
+      group.add(roofRail);
+
+      const cPillar = new THREE.Mesh(tubeGeoRear, trimMat);
+      cPillar.position.set(side * 0.92, 1.65, -1.78);
+      cPillar.rotation.x = 0.65;
+      group.add(cPillar);
     }
 
-    // Rear spare wheel mounted on deck
-    const spare = this.makeWheel(0.46, 0.34);
-    spare.rotation.z = Math.PI * 0.5;
-    spare.position.set(0, 1.65, -2.05);
-    group.add(spare);
+    // Glowing emerald-green roof IFF beacon
+    const beaconMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.28, 0.34, 0.32, 10),
+      emeraldBeaconMat
+    );
+    beaconMesh.position.set(-0.35, 2.24, 0.35);
+    group.add(beaconMesh);
 
-    // Rotating roof sensor & radar pod
+    const beaconLight = new THREE.PointLight(0x34d399, 8, 18, 1.8);
+    beaconLight.position.set(-0.35, 2.7, 0.35);
+    group.add(beaconLight);
+
+    // Front tubular brush bullbar
+    const bullbar = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.42, 0.28), trimMat);
+    bullbar.position.set(0, 0.92, 2.72);
+    group.add(bullbar);
+
+    // Rear spare wheel mounted on a 45° angled tubular rack
+    const spareRack = new THREE.Group();
+    spareRack.position.set(0, 1.56, -2.02);
+    spareRack.rotation.x = Math.PI * 0.25; // 45° angled rack!
+    const rackPlate = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.1, 1.1), trimMat);
+    spareRack.add(rackPlate);
+    const spare = this.makeWheel(0.48, 0.34);
+    spare.rotation.z = Math.PI * 0.5;
+    spare.position.y = 0.22;
+    spareRack.add(spare);
+    group.add(spareRack);
+
+    // Rapidly spinning radar dish mast
     const mastGroup = new THREE.Group();
-    mastGroup.position.set(0.32, 2.42, -0.62);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 1.15, 8), trimMat);
-    pole.position.y = 0.58;
+    mastGroup.position.set(0.32, 2.12, -0.55);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 1.25, 8), trimMat);
+    pole.position.y = 0.62;
     mastGroup.add(pole);
 
-    const dish = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.28, 0.36), trimMat);
-    dish.position.y = 1.2;
+    const dish = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.32, 0.34), trimMat);
+    dish.position.y = 1.28;
     mastGroup.add(dish);
 
-    const sensorGlow = new THREE.Mesh(
-      new THREE.BoxGeometry(0.32, 0.16, 0.16),
-      new THREE.MeshStandardMaterial({
-        color: 0x67e8f9,
-        emissive: 0x22d3ee,
-        emissiveIntensity: 3.2,
-      })
-    );
-    sensorGlow.position.set(0, 1.2, 0.2);
-    mastGroup.add(sensorGlow);
+    const dishAccent = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.12, 0.12), emeraldBeaconMat);
+    dishAccent.position.set(0, 1.28, 0.2);
+    mastGroup.add(dishAccent);
     group.add(mastGroup);
 
-    this.addWhipAntenna(group, -0.85, 2.3, -1.3, 1.9);
+    this.addWhipAntenna(group, -0.82, 2.08, -1.25, 2.0);
 
     const wheels: THREE.Mesh[] = [];
     const wheelCoords: [number, number][] = [
-      [-1.28, 1.65],
-      [1.28, 1.65],
-      [-1.28, -1.65],
-      [1.28, -1.65],
+      [-1.24, 1.72],
+      [1.24, 1.72],
+      [-1.24, -1.68],
+      [1.24, -1.68],
     ];
     for (const [wx, wz] of wheelCoords) {
       const w = this.makeWheel(0.64, 0.46);
@@ -493,16 +537,16 @@ export class ConvoyManager {
       wheels.push(w);
     }
 
-    const headlights = this.addHeadlightsWithSoftBeams(group, 0.82, 1.18, 2.68);
-    this.addTaillights(group, 0.82, 1.2, -2.68);
-    const sparkMesh = this.addSparkMesh(group, 1.65, 1.6);
+    const headlights = this.addHeadlightsWithSoftBeams(group, 0.74, 1.05, 2.58);
+    this.addTaillights(group, 0.74, 1.08, -2.56);
+    const sparkMesh = this.addSparkMesh(group, 1.55, 1.55);
 
     return {
       id: 'vanguard',
       name: 'Vanguard',
       role: 'vanguard',
       formationOffset: 22,
-      laneOffset: -0.6,
+      laneOffset: -0.7,
       hp: 100,
       maxHp: 100,
       alive: true,
@@ -512,6 +556,8 @@ export class ConvoyManager {
       chassisMaterials: [bodyMat, trimMat],
       originalColors: [bodyMat.color.clone(), trimMat.color.clone()],
       headlights,
+      beaconMeshes: [beaconMesh],
+      beaconLight,
       radarMast: mastGroup,
       damageFlashTimer: 0,
       smokeTimer: 0,
@@ -522,142 +568,190 @@ export class ConvoyManager {
   }
 
   /**
-   * Command Rig (Center VIP): heavy armored 6x6 carrier with radiator grille, mirrors,
-   * mudguards, roof equipment crates, glowing cyan VIP payload strips & pulsing roof beacon.
+   * 2. Command Rig (Center VIP): Massive, towering 6x6 armored command carrier (~1.5x taller & longer)
+   * with crisp bright cyan-blue VIP trim (#38bdf8), glowing cyan roof core / satcom dish dome,
+   * dual side comms-pod blisters, reinforced sloped cab nose, roof AC/generator units & dual-beacon strobe bar.
    */
   private createCommandRig(): AlliedVehicle {
     const group = new THREE.Group();
     group.name = 'convoy-command';
 
-    const bodyMat = this.createArmorMaterial(0x526878, 0.58, 0.48);
-    const podMat = this.createArmorMaterial(0x6b7f8c, 0.54, 0.52);
-    const darkMat = this.createArmorMaterial(0x283038, 0.5, 0.62);
-    const crateMat = this.createArmorMaterial(0x585c4f, 0.72, 0.25);
+    const bodyMat = this.createArmorMaterial(0x4b6478, 0.56, 0.48);
+    const podMat = this.createArmorMaterial(0x637c8f, 0.52, 0.52);
+    const darkMat = this.createArmorMaterial(0x252e38, 0.48, 0.64);
+    const unitMat = this.createArmorMaterial(0x4e5963, 0.66, 0.36);
     const glassMat = this.createTintedGlassMaterial();
 
-    const cyanAccentMat = new THREE.MeshStandardMaterial({
-      color: 0x67e8f9,
-      emissive: 0x06b6d4,
-      emissiveIntensity: 3.4,
-      roughness: 0.18,
+    const cyanTrimMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0284c7,
+      emissiveIntensity: 1.2,
+      roughness: 0.28,
+      metalness: 0.35,
+    });
+    const cyanBeaconMat = new THREE.MeshStandardMaterial({
+      color: 0x7dd3fc,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 3.6,
+      roughness: 0.16,
     });
 
-    this.addContactShadow(group, 4.4, 10.6);
+    this.addContactShadow(group, 4.9, 12.2);
 
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(3.05, 1.0, 9.4), darkMat);
-    frame.position.set(0, 1.18, 0);
+    // Massive 6x6 lower chassis frame
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.15, 10.8), darkMat);
+    frame.position.set(0, 1.28, 0);
     frame.castShadow = true;
     frame.receiveShadow = true;
     group.add(frame);
 
-    const cab = new THREE.Mesh(new THREE.BoxGeometry(2.96, 1.95, 3.0), bodyMat);
-    cab.position.set(0, 2.34, 2.95);
+    // Towering reinforced armored cab with sloped armored nose
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(3.32, 2.35, 3.2), bodyMat);
+    cab.position.set(0, 2.75, 3.5);
     cab.castShadow = true;
     cab.receiveShadow = true;
     group.add(cab);
 
-    this.addRadiatorGrille(group, 1.72, 1.88, 4.47, 5);
-    this.addSideMirrors(group, 1.48, 2.55, 3.95, darkMat);
+    const slopedNose = new THREE.Mesh(new THREE.BoxGeometry(3.12, 1.25, 1.35), bodyMat);
+    slopedNose.position.set(0, 1.98, 5.15);
+    slopedNose.rotation.x = 0.24;
+    slopedNose.castShadow = true;
+    group.add(slopedNose);
 
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.6, 0.2), glassMat);
-    visor.position.set(0, 2.66, 4.48);
-    visor.rotation.x = -0.14;
+    this.addRadiatorGrille(group, 1.95, 1.92, 5.76, 5);
+    this.addSideMirrors(group, 1.66, 3.05, 4.4, darkMat);
+
+    // Armored recessed windshield + cyan VIP brow trim
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.72, 0.22), glassMat);
+    visor.position.set(0, 3.18, 5.12);
+    visor.rotation.x = -0.18;
     group.add(visor);
 
-    const brow = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.18, 0.45), darkMat);
-    brow.position.set(0, 3.15, 4.48);
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(3.25, 0.24, 0.55), cyanTrimMat);
+    brow.position.set(0, 3.82, 5.12);
     group.add(brow);
 
-    // Heavy front bullbar + winch bumper
-    const bumper = new THREE.Mesh(new THREE.BoxGeometry(3.26, 0.78, 0.6), darkMat);
-    bumper.position.set(0, 1.18, 4.78);
-    group.add(bumper);
-    for (const bx of [-0.92, 0.92]) {
-      const guard = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.05, 0.28), darkMat);
-      guard.position.set(bx, 1.65, 4.92);
-      group.add(guard);
-    }
+    // Sweeping dual-beacon cyan roof strobe bar on cab roof
+    const strobeHousing = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.22, 0.42), darkMat);
+    strobeHousing.position.set(0, 4.02, 4.15);
+    group.add(strobeHousing);
 
-    const pod = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.38, 5.65), podMat);
-    pod.position.set(0, 2.58, -1.55);
+    const strobeL = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.24, 0.44), cyanBeaconMat.clone());
+    strobeL.position.set(-0.78, 4.04, 4.15);
+    group.add(strobeL);
+
+    const strobeR = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.24, 0.44), cyanBeaconMat.clone());
+    strobeR.position.set(0.78, 4.04, 4.15);
+    group.add(strobeR);
+
+    // Heavy V-bumper ram guard
+    const bumper = new THREE.Mesh(new THREE.BoxGeometry(3.55, 0.85, 0.65), darkMat);
+    bumper.position.set(0, 1.25, 5.62);
+    group.add(bumper);
+
+    // Towering armored VIP Command Pod
+    const pod = new THREE.Mesh(new THREE.BoxGeometry(3.56, 3.05, 6.7), podMat);
+    pod.position.set(0, 3.15, -1.75);
     pod.castShadow = true;
     pod.receiveShadow = true;
     group.add(pod);
 
-    const roofCap = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.32, 4.9), darkMat);
-    roofCap.position.set(0, 3.88, -1.55);
+    const roofCap = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.36, 6.1), darkMat);
+    roofCap.position.set(0, 4.82, -1.75);
     group.add(roofCap);
 
-    // Roof tactical equipment crates & HVAC pod
-    const hvac = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.38, 1.5), crateMat);
-    hvac.position.set(0, 4.18, -2.65);
-    group.add(hvac);
-
-    const stripGeo = new THREE.BoxGeometry(0.14, 0.24, 4.5);
+    // Crisp bright cyan-blue VIP armor trim rails + dual side comms-pod blisters
+    const stripGeo = new THREE.BoxGeometry(0.18, 0.32, 5.9);
+    const blisterGeo = new THREE.BoxGeometry(0.42, 1.25, 2.8);
+    const blisterSlitGeo = new THREE.BoxGeometry(0.46, 0.18, 2.2);
     for (const side of [-1, 1]) {
-      const strip = new THREE.Mesh(stripGeo, cyanAccentMat);
-      strip.position.set(side * 1.63, 2.98, -1.55);
+      const strip = new THREE.Mesh(stripGeo, cyanTrimMat);
+      strip.position.set(side * 1.82, 3.92, -1.75);
       group.add(strip);
 
-      const sideWindow = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.52, 1.25), glassMat);
-      sideWindow.position.set(side * 1.48, 2.68, 3.05);
+      // Side comms-pod blister housing
+      const blister = new THREE.Mesh(blisterGeo, darkMat);
+      blister.position.set(side * 1.92, 2.85, -1.75);
+      blister.castShadow = true;
+      group.add(blister);
+
+      const slit = new THREE.Mesh(blisterSlitGeo, cyanBeaconMat);
+      slit.position.set(side * 1.95, 2.85, -1.75);
+      group.add(slit);
+
+      const sideWindow = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.62, 1.45), glassMat);
+      sideWindow.position.set(side * 1.66, 3.12, 3.55);
       group.add(sideWindow);
 
-      for (const fz of [3.1, -0.8, -3.1]) {
-        const arch = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.28, 1.68), darkMat);
-        arch.position.set(side * 1.64, 1.56, fz);
+      for (const fz of [3.55, -0.75, -3.55]) {
+        const arch = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.3, 1.82), darkMat);
+        arch.position.set(side * 1.84, 1.72, fz);
         group.add(arch);
       }
-      // Rear axle mudguards
-      const mudflap = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.52, 0.08), darkMat);
-      mudflap.position.set(side * 1.64, 0.72, -3.96);
-      group.add(mudflap);
     }
 
+    // Roof AC / generator units behind the glowing core dome
+    const genUnit = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.55, 1.65), unitMat);
+    genUnit.position.set(0, 5.2, -3.55);
+    group.add(genUnit);
+
+    const acUnit = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.42, 1.15), unitMat);
+    acUnit.position.set(0, 5.15, 0.65);
+    group.add(acUnit);
+
+    // Towering glowing cyan VIP core & satcom dish dome
+    const domeBase = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.12, 0.45, 14), darkMat);
+    domeBase.position.set(0, 5.18, -1.45);
+    group.add(domeBase);
+
+    const coreBeaconMat = cyanBeaconMat.clone();
+    const coreDome = new THREE.Mesh(
+      new THREE.SphereGeometry(0.86, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.6),
+      coreBeaconMat
+    );
+    coreDome.position.set(0, 5.34, -1.45);
+    group.add(coreDome);
+
+    const beaconLight = new THREE.PointLight(0x38bdf8, 16, 34, 1.7);
+    beaconLight.position.set(0, 6.2, -1.45);
+    group.add(beaconLight);
+
+    // Dual chrome exhaust stacks behind cab
     const exhaustMat = new THREE.MeshStandardMaterial({
-      color: 0x7d8792,
-      roughness: 0.32,
-      metalness: 0.85,
+      color: 0x8a95a1,
+      roughness: 0.28,
+      metalness: 0.88,
     });
     for (const side of [-1, 1]) {
-      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 2.4, 8), exhaustMat);
-      pipe.position.set(side * 1.56, 2.7, 1.32);
+      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.14, 3.1, 8), exhaustMat);
+      pipe.position.set(side * 1.74, 3.35, 1.78);
       group.add(pipe);
     }
 
-    const beaconMat = cyanAccentMat.clone();
-    const beaconMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.56, 0.68, 12), beaconMat);
-    beaconMesh.position.set(0, 4.32, -0.45);
-    group.add(beaconMesh);
-
-    const beaconLight = new THREE.PointLight(0x22d3ee, 14, 28, 1.8);
-    beaconLight.position.set(0, 4.95, -0.45);
-    group.add(beaconLight);
-
-    this.addWhipAntenna(group, -1.25, 3.9, -3.6, 2.4);
-    this.addWhipAntenna(group, 1.25, 3.9, -3.6, 1.8);
+    this.addWhipAntenna(group, -1.42, 4.85, -4.6, 2.8);
+    this.addWhipAntenna(group, 1.42, 4.85, -4.6, 2.2);
 
     const wheels: THREE.Mesh[] = [];
-    const zPositions = [3.1, -0.8, -3.1];
+    const zPositions = [3.55, -0.75, -3.55];
     for (const wz of zPositions) {
       for (const side of [-1, 1]) {
-        const w = this.makeWheel(0.8, 0.56);
-        w.position.set(side * 1.66, 0.8, wz);
+        const w = this.makeWheel(0.88, 0.62);
+        w.position.set(side * 1.88, 0.88, wz);
         group.add(w);
         wheels.push(w);
       }
     }
 
-    const headlights = this.addHeadlightsWithSoftBeams(group, 1.08, 1.58, 4.72);
-    this.addTaillights(group, 1.15, 1.65, -4.42);
-    const sparkMesh = this.addSparkMesh(group, 2.65, 3.6);
+    const headlights = this.addHeadlightsWithSoftBeams(group, 1.2, 1.68, 5.65);
+    this.addTaillights(group, 1.32, 1.8, -5.12);
+    const sparkMesh = this.addSparkMesh(group, 3.1, 4.1);
 
     return {
       id: 'command',
       name: 'Command Rig',
       role: 'command',
       formationOffset: 0,
-      laneOffset: 0.4,
+      laneOffset: 0.45,
       hp: 220,
       maxHp: 220,
       alive: true,
@@ -667,7 +761,7 @@ export class ConvoyManager {
       chassisMaterials: [bodyMat, podMat, darkMat],
       originalColors: [bodyMat.color.clone(), podMat.color.clone(), darkMat.color.clone()],
       headlights,
-      beaconMesh,
+      beaconMeshes: [coreDome, strobeL, strobeR],
       beaconLight,
       damageFlashTimer: 0,
       smokeTimer: 0,
@@ -678,87 +772,171 @@ export class ConvoyManager {
   }
 
   /**
-   * Tail Escort (Rear Guard): medium armored APC with sloped glacis, radiator slats,
-   * side mirrors, reactive skirts, spare wheel, twin autocannon turret & soft headlights.
+   * 3. Tail Escort (Rear Guard): Wide, squat heavy armored APC with crisp gold-amber
+   * chevron stripes (#f5a623), glowing amber roof IFF strobe, sloped glacis armor skirts,
+   * prominent 360° rotating twin-barrel autocannon turret, rear blast doors & twin exhaust stacks.
    */
   private createRearGuard(): AlliedVehicle {
     const group = new THREE.Group();
     group.name = 'convoy-rearguard';
 
-    const bodyMat = this.createArmorMaterial(0x586664, 0.6, 0.45);
-    const darkMat = this.createArmorMaterial(0x2d353a, 0.48, 0.64);
-    const crateMat = this.createArmorMaterial(0x635743, 0.74, 0.22);
+    const bodyMat = this.createArmorMaterial(0x4c5457, 0.58, 0.48);
+    const darkMat = this.createArmorMaterial(0x282e33, 0.46, 0.66);
     const glassMat = this.createTintedGlassMaterial();
 
-    this.addContactShadow(group, 3.9, 7.4);
+    const amberChevronMat = new THREE.MeshStandardMaterial({
+      color: 0xf5a623,
+      emissive: 0xb45309,
+      emissiveIntensity: 0.95,
+      roughness: 0.34,
+      metalness: 0.28,
+    });
+    const amberBeaconMat = new THREE.MeshStandardMaterial({
+      color: 0xfcd34d,
+      emissive: 0xf5a623,
+      emissiveIntensity: 3.4,
+      roughness: 0.18,
+    });
+    const exhaustMat = new THREE.MeshStandardMaterial({
+      color: 0x6f7882,
+      roughness: 0.35,
+      metalness: 0.85,
+    });
 
-    const hull = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.48, 6.3), bodyMat);
-    hull.position.set(0, 1.42, 0);
+    this.addContactShadow(group, 4.4, 7.6);
+
+    // Wide, squat armored APC lower hull
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(3.15, 1.38, 6.4), bodyMat);
+    hull.position.set(0, 1.34, 0);
     hull.castShadow = true;
     hull.receiveShadow = true;
     group.add(hull);
 
-    this.addRadiatorGrille(group, 1.4, 1.46, 3.16, 4);
-    this.addSideMirrors(group, 1.38, 2.22, 2.1, darkMat);
+    // Sloped front glacis plate
+    const glacis = new THREE.Mesh(new THREE.BoxGeometry(3.05, 0.95, 1.2), bodyMat);
+    glacis.position.set(0, 1.56, 3.1);
+    glacis.rotation.x = 0.52;
+    glacis.castShadow = true;
+    group.add(glacis);
 
-    const upper = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.78, 4.5), bodyMat);
-    upper.position.set(0, 2.42, -0.25);
+    this.addRadiatorGrille(group, 1.55, 1.24, 3.24, 3);
+    this.addSideMirrors(group, 1.55, 2.08, 2.15, darkMat);
+
+    // Wide squat armored superstructure
+    const upper = new THREE.Mesh(new THREE.BoxGeometry(2.78, 0.68, 4.65), bodyMat);
+    upper.position.set(0, 2.26, -0.35);
     upper.castShadow = true;
     group.add(upper);
 
-    const slit = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.34, 0.16), glassMat);
-    slit.position.set(0, 2.38, 2.02);
+    const slit = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.32, 0.16), glassMat);
+    slit.position.set(0, 2.24, 2.02);
     slit.rotation.x = -0.25;
     group.add(slit);
 
-    // Side reactive armor skirts + stowage boxes
+    // Sloped side glacis armor skirts + bold gold-amber rear-guard chevron stripes
     for (const side of [-1, 1]) {
-      const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.68, 5.5), darkMat);
-      skirt.position.set(side * 1.48, 1.45, 0);
+      const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.78, 5.75), darkMat);
+      skirt.position.set(side * 1.66, 1.34, 0);
+      skirt.rotation.z = side * -0.18;
       group.add(skirt);
 
-      const stowBox = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.42, 1.25), crateMat);
-      stowBox.position.set(side * 1.32, 2.32, -1.1);
-      group.add(stowBox);
+      // Bold gold-amber flank stripe
+      const amberBar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.28, 4.8), amberChevronMat);
+      amberBar.position.set(side * 1.68, 1.72, -0.15);
+      group.add(amberBar);
+
+      // Twin angled chevron marks near rear flanks
+      for (const cz of [-1.8, -2.45]) {
+        const chev = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.45, 0.26), amberChevronMat);
+        chev.position.set(side * 1.69, 1.38, cz);
+        chev.rotation.x = 0.55;
+        group.add(chev);
+      }
+
+      // Twin rear exhaust stacks
+      const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 1.75, 8), exhaustMat);
+      stack.position.set(side * 1.24, 2.18, -3.15);
+      group.add(stack);
     }
 
-    // Rear spare wheel mounted on back bulkhead
-    const spare = this.makeWheel(0.5, 0.34);
-    spare.rotation.y = Math.PI * 0.5;
-    spare.position.set(0, 1.55, -3.32);
-    group.add(spare);
+    // Armored split rear blast doors with center latch & gold-amber caution stripe
+    for (const side of [-1, 1]) {
+      const door = new THREE.Mesh(new THREE.BoxGeometry(0.92, 1.45, 0.16), darkMat);
+      door.position.set(side * 0.5, 1.42, -3.24);
+      group.add(door);
+    }
+    const rearStripe = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.24, 0.18), amberChevronMat);
+    rearStripe.position.set(0, 1.98, -3.26);
+    group.add(rearStripe);
 
-    // Roof turret with twin rear-facing autocannon barrels
-    const turret = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.96, 0.68, 10), darkMat);
-    turret.position.set(0, 3.0, -0.2);
-    turret.castShadow = true;
-    group.add(turret);
+    // Amber roof IFF strobe on forward roof deck
+    const strobeMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.3, 0.36, 0.34, 10),
+      amberBeaconMat
+    );
+    strobeMesh.position.set(0, 2.74, 1.45);
+    group.add(strobeMesh);
 
-    for (const bx of [-0.14, 0.14]) {
-      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.085, 2.35, 8), darkMat);
+    const beaconLight = new THREE.PointLight(0xf5a623, 8, 18, 1.8);
+    beaconLight.position.set(0, 3.2, 1.45);
+    group.add(beaconLight);
+
+    // Prominent 360° rotating twin-barrel autocannon turret
+    const turretGroup = new THREE.Group();
+    turretGroup.position.set(0, 2.62, -0.55);
+
+    const turretRing = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.16, 0.26, 12), darkMat);
+    turretRing.position.y = 0.12;
+    turretGroup.add(turretRing);
+
+    const turretBody = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.68, 1.85), bodyMat);
+    turretBody.position.set(0, 0.54, 0);
+    turretBody.castShadow = true;
+    turretGroup.add(turretBody);
+
+    // Gold-amber turret trim stripe
+    const turretStripe = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.16, 1.25), amberChevronMat);
+    turretStripe.position.set(0, 0.54, 0.1);
+    turretGroup.add(turretStripe);
+
+    const mantlet = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.44, 0.5), darkMat);
+    mantlet.position.set(0, 0.56, -1.05);
+    turretGroup.add(mantlet);
+
+    for (const bx of [-0.2, 0.2]) {
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.095, 2.75, 8), darkMat);
       barrel.rotation.x = Math.PI * 0.5;
-      barrel.position.set(bx, 3.04, -1.55);
-      group.add(barrel);
-    }
+      barrel.position.set(bx, 0.58, -2.35);
+      turretGroup.add(barrel);
 
-    this.addWhipAntenna(group, 0.95, 2.8, -2.0, 2.0);
+      const muzzleBrake = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.11, 0.11, 0.28, 8),
+        exhaustMat
+      );
+      muzzleBrake.rotation.x = Math.PI * 0.5;
+      muzzleBrake.position.set(bx, 0.58, -3.72);
+      turretGroup.add(muzzleBrake);
+    }
+    group.add(turretGroup);
+
+    this.addWhipAntenna(group, 1.2, 2.6, -2.3, 2.1);
 
     const wheels: THREE.Mesh[] = [];
     const wheelCoords: [number, number][] = [
-      [-1.52, 1.98],
-      [1.52, 1.98],
-      [-1.52, -1.98],
-      [1.52, -1.98],
+      [-1.68, 1.98],
+      [1.68, 1.98],
+      [-1.68, -1.98],
+      [1.68, -1.98],
     ];
     for (const [wx, wz] of wheelCoords) {
-      const w = this.makeWheel(0.74, 0.54);
-      w.position.set(wx, 0.74, wz);
+      const w = this.makeWheel(0.76, 0.58);
+      w.position.set(wx, 0.76, wz);
       group.add(w);
       wheels.push(w);
     }
 
-    const headlights = this.addHeadlightsWithSoftBeams(group, 0.96, 1.48, 3.18);
-    this.addTaillights(group, 0.98, 1.48, -3.18);
+    const headlights = this.addHeadlightsWithSoftBeams(group, 1.08, 1.38, 3.28);
+    this.addTaillights(group, 1.2, 1.48, -3.26);
     const sparkMesh = this.addSparkMesh(group, 2.25, -1.4);
 
     return {
@@ -766,7 +944,7 @@ export class ConvoyManager {
       name: 'Rear Guard',
       role: 'rearguard',
       formationOffset: -22,
-      laneOffset: -0.5,
+      laneOffset: -0.55,
       hp: 140,
       maxHp: 140,
       alive: true,
@@ -776,6 +954,9 @@ export class ConvoyManager {
       chassisMaterials: [bodyMat, darkMat],
       originalColors: [bodyMat.color.clone(), darkMat.color.clone()],
       headlights,
+      beaconMeshes: [strobeMesh],
+      beaconLight,
+      turret: turretGroup,
       damageFlashTimer: 0,
       smokeTimer: 0,
       dustTimer: 0,
@@ -812,11 +993,11 @@ export class ConvoyManager {
       for (const h of v.headlights) {
         h.visible = true;
       }
-      if (v.beaconMesh) {
-        (v.beaconMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 3.4;
+      for (const bm of v.beaconMeshes) {
+        (bm.material as THREE.MeshStandardMaterial).emissiveIntensity = 3.2;
       }
       if (v.beaconLight) {
-        v.beaconLight.intensity = 14;
+        v.beaconLight.intensity = v.role === 'command' ? 16 : 8;
       }
       if (v.sparkMesh) {
         v.sparkMesh.visible = false;
@@ -875,14 +1056,40 @@ export class ConvoyManager {
           w.rotation.x += wheelSpin;
         }
 
+        // Rapidly spinning Vanguard radar dish
         if (v.radarMast) {
-          v.radarMast.rotation.y += safeDt * 2.6;
+          v.radarMast.rotation.y += safeDt * 5.4;
         }
 
-        if (v.beaconMesh && v.beaconLight) {
-          const pulse = 0.6 + 0.4 * Math.sin(this.elapsedTime * 5.2);
-          (v.beaconMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.0 + pulse * 2.6;
-          v.beaconLight.intensity = 8 + pulse * 10;
+        // 360° scanning Rear Guard twin-barrel autocannon turret
+        if (v.turret) {
+          v.turret.rotation.y = Math.sin(this.elapsedTime * 0.9) * 1.25;
+        }
+
+        // Distinctive IFF roof beacons & sweeping Command Rig dual-beacon strobe bar
+        if (v.beaconMeshes.length > 0) {
+          if (v.role === 'command' && v.beaconMeshes.length >= 3) {
+            const corePulse = 0.65 + 0.35 * Math.sin(this.elapsedTime * 4.8);
+            (v.beaconMeshes[0].material as THREE.MeshStandardMaterial).emissiveIntensity =
+              2.2 + corePulse * 2.2;
+            const alt = Math.sin(this.elapsedTime * 9.5) > 0;
+            (v.beaconMeshes[1].material as THREE.MeshStandardMaterial).emissiveIntensity = alt
+              ? 4.4
+              : 0.8;
+            (v.beaconMeshes[2].material as THREE.MeshStandardMaterial).emissiveIntensity = alt
+              ? 0.8
+              : 4.4;
+            if (v.beaconLight) {
+              v.beaconLight.intensity = 10 + corePulse * 10;
+            }
+          } else {
+            const pulse = 0.55 + 0.45 * Math.sin(this.elapsedTime * 6.0 + v.formationOffset);
+            (v.beaconMeshes[0].material as THREE.MeshStandardMaterial).emissiveIntensity =
+              1.6 + pulse * 2.4;
+            if (v.beaconLight) {
+              v.beaconLight.intensity = 5 + pulse * 6;
+            }
+          }
         }
       }
 
@@ -1003,8 +1210,8 @@ export class ConvoyManager {
       for (const h of v.headlights) {
         h.visible = false;
       }
-      if (v.beaconMesh) {
-        (v.beaconMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0;
+      for (const bm of v.beaconMeshes) {
+        (bm.material as THREE.MeshStandardMaterial).emissiveIntensity = 0;
       }
       if (v.beaconLight) {
         v.beaconLight.intensity = 0;

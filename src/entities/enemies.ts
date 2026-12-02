@@ -163,8 +163,11 @@ export class EnemyManager {
   private totalSpottersSpawned = 0;
   private lastCameraPos = new THREE.Vector3();
   private convoyBlockedSpeedFactor = 1.0;
+  private elapsedTime = 0;
 
-  // Scratch vectors to minimize GC
+  // Pre-allocated scratch arrays & vectors to eliminate per-frame GC allocations
+  private readonly raycastTargets: THREE.Object3D[] = [];
+  private readonly threatList: ThreatIndicator[] = [];
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpVec2 = new THREE.Vector3();
   private readonly tmpForward = new THREE.Vector3();
@@ -584,17 +587,22 @@ export class EnemyManager {
   }
 
   getRaycastTargets(): THREE.Object3D[] {
-    const targets: THREE.Object3D[] = [];
-    for (const e of this.enemies) {
+    const targets = this.raycastTargets;
+    targets.length = 0;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
       if (!e.alive) continue;
-      for (const hb of e.handle.hitboxes) {
+      const hitboxes = e.handle.hitboxes;
+      for (let j = 0; j < hitboxes.length; j++) {
+        const hb = hitboxes[j];
         if (hb.visible) {
           targets.push(hb);
         }
       }
     }
     // Expose airborne ATGM missiles so players can intercept & shoot them down mid-flight!
-    for (const r of this.rockets) {
+    for (let i = 0; i < this.rockets.length; i++) {
+      const r = this.rockets[i];
       if (r.isAtgm && r.hitbox) {
         targets.push(r.hitbox);
       }
@@ -934,10 +942,12 @@ export class EnemyManager {
    * with screen-edge bearing angles relative to the player camera.
    */
   getThreats(camera: THREE.Camera): ThreatIndicator[] {
-    const threats: ThreatIndicator[] = [];
+    const threats = this.threatList;
+    threats.length = 0;
     camera.getWorldPosition(this.lastCameraPos);
 
-    for (const e of this.enemies) {
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
       if (!e.alive) continue;
 
       let type: ThreatIndicator['type'] | null = null;
@@ -962,7 +972,9 @@ export class EnemyManager {
 
       if (!type) continue;
 
-      this.tmpProj.copy(e.position).add(new THREE.Vector3(0, 1.8, 0)).project(camera);
+      this.tmpProj.copy(e.position);
+      this.tmpProj.y += 1.8;
+      this.tmpProj.project(camera);
       let nx = this.tmpProj.x;
       let ny = this.tmpProj.y;
 
@@ -982,7 +994,8 @@ export class EnemyManager {
     }
 
     // Also emit high-urgency 'missile' threat indicator for airborne shootable ATGM missiles!
-    for (const r of this.rockets) {
+    for (let i = 0; i < this.rockets.length; i++) {
+      const r = this.rockets[i];
       if (!r.isAtgm) continue;
       this.tmpProj.copy(r.position).project(camera);
       let nx = this.tmpProj.x;
@@ -1077,6 +1090,7 @@ export class EnemyManager {
 
   update(dt: number, convoy: ConvoyTargetLike): void {
     const clampedDt = Math.min(dt, 0.1);
+    this.elapsedTime += clampedDt;
     const convoyDist = convoy.getDistance();
     const convoySpeed = convoy.getSpeed();
     const commandPos = convoy.getCommandRigPosition();
@@ -1148,6 +1162,13 @@ export class EnemyManager {
       if (e.alive && clampedDt > 0.0001) {
         e.velocity.subVectors(e.position, e.prevPosition).divideScalar(clampedDt);
       }
+
+      // Flutter hostile crimson faction flag in the canyon wind
+      if (e.alive && e.handle.flagPivot) {
+        const phase = this.elapsedTime * 9.5 + e.dist * 0.17;
+        e.handle.flagPivot.rotation.y = Math.sin(phase) * 0.24;
+        e.handle.flagPivot.rotation.z = Math.cos(phase * 0.78) * 0.08;
+      }
     }
 
     this.convoyBlockedSpeedFactor = convoySlowFactor;
@@ -1155,9 +1176,15 @@ export class EnemyManager {
     // 3. Update airborne RPG rockets
     this.updateRockets(clampedDt, convoy, commandPos);
 
-    // 4. Prune dead enemies from array periodically
+    // 4. Prune dead enemies in-place periodically (zero array allocation)
     if (this.enemies.length > 48) {
-      this.enemies = this.enemies.filter((e) => e.alive);
+      let write = 0;
+      for (let i = 0; i < this.enemies.length; i++) {
+        if (this.enemies[i].alive) {
+          this.enemies[write++] = this.enemies[i];
+        }
+      }
+      this.enemies.length = write;
     }
   }
 
@@ -1168,12 +1195,19 @@ export class EnemyManager {
     const intensity = this.scenario.waveIntensity;
     const tier = this.scenario.tier;
 
-    const activeVehicles = this.enemies.filter(
-      (e) => e.alive && (e.type === 'technical' || e.type === 'interceptor')
-    ).length;
-    const activeSpotters = this.enemies.filter(
-      (e) => e.alive && e.type === 'spotter'
-    ).length;
+    // Single zero-allocation pass to count active enemy roles
+    let activeVehicles = 0;
+    let activeSpotters = 0;
+    let activeSoldiers = 0;
+    let activeAtgm = false;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!e.alive) continue;
+      if (e.type === 'technical' || e.type === 'interceptor') activeVehicles++;
+      else if (e.type === 'spotter') activeSpotters++;
+      else if (e.type === 'soldier') activeSoldiers++;
+      else if (e.type === 'atgm') activeAtgm = true;
+    }
 
     const baseMaxVeh = sector === 1 ? 2 : sector === 2 ? 3 : sector === 3 ? 4 : 5;
     const maxVehicles = Math.min(8, Math.round(baseMaxVeh * Math.min(1.5, 0.85 + intensity * 0.35)));
@@ -1242,7 +1276,6 @@ export class EnemyManager {
 
     // OP-03 & OP-04: Roadside Ambush Soldier Fireteams
     if (tier >= 3 && convoyDist > 120 && convoyDist < this.scenario.distance - 180) {
-      const activeSoldiers = this.enemies.filter((e) => e.alive && e.type === 'soldier').length;
       const maxSoldiers = tier >= 4 ? 7 : 4;
       this.squadCooldown -= dt;
       if (this.squadCooldown <= 0 && activeSoldiers < maxSoldiers) {
@@ -1254,8 +1287,13 @@ export class EnemyManager {
 
     // OP-03 & OP-04: Car-Eliminating Heavy ATGM Missile Launcher (max 1 active, fair cooldown)
     if (tier >= 3 && convoyDist > 220 && convoyDist < this.scenario.distance - 220) {
-      const activeAtgm = this.enemies.some((e) => e.alive && e.type === 'atgm');
-      const activeAtgmMissile = this.rockets.some((r) => r.isAtgm);
+      let activeAtgmMissile = false;
+      for (let i = 0; i < this.rockets.length; i++) {
+        if (this.rockets[i].isAtgm) {
+          activeAtgmMissile = true;
+          break;
+        }
+      }
       this.atgmCooldown -= dt;
       if (this.atgmCooldown <= 0 && !activeAtgm && !activeAtgmMissile) {
         this.spawnAtgmLauncher(convoyDist);

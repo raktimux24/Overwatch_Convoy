@@ -383,7 +383,8 @@ function createBiomeSkyDome(spec: BiomeLightingSpec): {
 export function createGameScene(container: HTMLElement): GameSceneHandle {
   const width = container.clientWidth || window.innerWidth;
   const height = container.clientHeight || window.innerHeight;
-  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  let maxDpr = 1.25;
+  const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
 
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
@@ -393,7 +394,7 @@ export function createGameScene(container: HTMLElement): GameSceneHandle {
   renderer.setSize(width, height);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.autoUpdate = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = BIOME_SPECS.canyon_dusk.exposure;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -471,6 +472,7 @@ export function createGameScene(container: HTMLElement): GameSceneHandle {
   composer.addPass(outputPass);
 
   let skyClock = 0;
+  let needsCompile = true;
 
   const setScenario = (scenario: ScenarioId): void => {
     const spec = BIOME_SPECS[scenario] ?? BIOME_SPECS.canyon_dusk;
@@ -510,11 +512,16 @@ export function createGameScene(container: HTMLElement): GameSceneHandle {
       envCache.set(scenario, envRT);
     }
     scene.environment = envRT.texture;
+    needsCompile = true;
   };
 
   const render = (camera: THREE.Camera): void => {
     if (!camera.parent) {
       scene.add(camera);
+    }
+    if (needsCompile) {
+      needsCompile = false;
+      renderer.compile(scene, camera);
     }
     skyClock += 0.016;
     skyUniforms.uTime.value = skyClock;
@@ -532,7 +539,7 @@ export function createGameScene(container: HTMLElement): GameSceneHandle {
   const resize = (w?: number, h?: number): void => {
     const nextW = w ?? (container.clientWidth || window.innerWidth);
     const nextH = h ?? (container.clientHeight || window.innerHeight);
-    const nextDpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const nextDpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     renderer.setPixelRatio(nextDpr);
     renderer.setSize(nextW, nextH);
     composer.setPixelRatio(nextDpr);

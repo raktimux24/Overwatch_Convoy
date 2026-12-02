@@ -69,11 +69,22 @@ export class WreckManager {
   private wrecks: ActiveWreck[] = [];
   private nextId = 1;
   private readonly scorchGeo = new THREE.PlaneGeometry(7.8, 9.6);
+  private readonly sharedScorchMat: THREE.MeshBasicMaterial;
 
   constructor(scene: THREE.Scene, particles: ParticleSystem) {
     this.scene = scene;
     this.particles = particles;
     this.scorchGeo.rotateX(-Math.PI / 2);
+    const scorchTex = getScorchTexture();
+    this.sharedScorchMat = new THREE.MeshBasicMaterial({
+      color: scorchTex ? 0xffffff : 0x110d0b,
+      map: scorchTex ?? undefined,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
   }
 
   spawnWreck(
@@ -92,20 +103,8 @@ export class WreckManager {
     mesh.rotation.y = yaw + (Math.random() - 0.5) * 0.35;
     this.scene.add(mesh);
 
-    // Asphalt scorch decal beneath the detonation site
-    const scorchTex = getScorchTexture();
-    const scorchMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      map: scorchTex ?? undefined,
-      transparent: true,
-      opacity: 0.88,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-    });
-    if (!scorchTex) {
-      scorchMat.color.setHex(0x110d0b);
-    }
+    // Asphalt scorch decal beneath the detonation site (reuses pre-compiled scorch texture)
+    const scorchMat = this.sharedScorchMat.clone();
     const scorchMesh = new THREE.Mesh(this.scorchGeo, scorchMat);
     scorchMesh.position.set(position.x, groundY + 0.06, position.z);
     scorchMesh.rotation.y = yaw;

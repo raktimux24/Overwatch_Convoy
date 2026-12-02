@@ -61,6 +61,7 @@ class InstancedParticlePool {
   private readonly slots: ParticleSlot[] = [];
   private readonly maxCount: number;
   private activeCount = 0;
+  private wasEmpty = true;
   private readonly mode: 'billboard' | 'streak' | 'flatRing';
 
   private readonly dummyPos = new THREE.Vector3();
@@ -158,6 +159,14 @@ class InstancedParticlePool {
   }
 
   update(dt: number): void {
+    if (this.activeCount === 0) {
+      if (!this.wasEmpty) {
+        this.mesh.count = 0;
+        this.wasEmpty = true;
+      }
+      return;
+    }
+    this.wasEmpty = false;
     let i = 0;
     while (i < this.activeCount) {
       const s = this.slots[i];
@@ -496,10 +505,11 @@ export class ParticleSystem {
 
     this.debrisPool = new InstancedDebrisPool(240);
 
-    // Pool of 3 dynamic explosion PointLights to illuminate canyon walls & asphalt
-    for (let i = 0; i < 3; i++) {
+    // Pool of 2 dynamic explosion PointLights (always visible=true with intensity=0
+    // so toggling explosions NEVER changes NUM_POINT_LIGHTS and never triggers shader recompilation!)
+    for (let i = 0; i < 2; i++) {
       const light = new THREE.PointLight(0xff8e36, 0, 80, 1.45);
-      light.visible = false;
+      light.visible = true;
       this.scene.add(light);
       this.flashLights.push({
         light,
@@ -905,7 +915,6 @@ export class ParticleSystem {
     slot.peakIntensity = 58 * Math.min(1.5, scale);
     slot.light.position.set(position.x, position.y + 2.6, position.z);
     slot.light.intensity = slot.peakIntensity;
-    slot.light.visible = true;
   }
 
   emitExplosion(position: THREE.Vector3, scale = 1.0): void {
@@ -946,7 +955,7 @@ export class ParticleSystem {
     );
 
     // 3. Layered expanding orange/crimson fireballs
-    const fireCount = Math.round(24 * Math.min(2, scale));
+    const fireCount = Math.round(14 * Math.min(1.6, scale));
     for (let i = 0; i < fireCount; i++) {
       const theta = Math.random() * Math.PI * 2;
       const elev = Math.random() * Math.PI * 0.48;
@@ -973,7 +982,7 @@ export class ParticleSystem {
     }
 
     // 4. Layered dark billowing smoke plumes
-    const smokeCount = Math.round(22 * Math.min(2, scale));
+    const smokeCount = Math.round(12 * Math.min(1.6, scale));
     for (let i = 0; i < smokeCount; i++) {
       this.tmpVel.set(
         (Math.random() - 0.5) * 13.5 * scale,
@@ -997,7 +1006,7 @@ export class ParticleSystem {
     }
 
     // 5. High-velocity glowing flying sparks & burning shrapnel
-    const sparkCount = Math.round(30 * Math.min(2, scale));
+    const sparkCount = Math.round(18 * Math.min(1.6, scale));
     for (let i = 0; i < sparkCount; i++) {
       this.tmpVel.set(
         (Math.random() - 0.5) * 38 * scale,
@@ -1039,7 +1048,6 @@ export class ParticleSystem {
       if (fl.age >= fl.duration) {
         fl.active = false;
         fl.light.intensity = 0;
-        fl.light.visible = false;
       } else {
         const t = fl.age / fl.duration;
         fl.light.intensity = fl.peakIntensity * Math.pow(1 - t, 2.2);
@@ -1056,7 +1064,6 @@ export class ParticleSystem {
     for (const fl of this.flashLights) {
       fl.active = false;
       fl.light.intensity = 0;
-      fl.light.visible = false;
     }
   }
 

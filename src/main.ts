@@ -848,11 +848,11 @@ function bootstrap(): void {
     fpsSmoothed = fpsSmoothed * 0.9 + instantFps * 0.1;
 
     if (phase === 'playing') {
-      // Automatic adaptive performance guard: step down DPR to 1.0 if FPS < 45 for 2s
+      // Automatic adaptive performance guard: step down DPR to 1.0 if FPS < 52 for 1s
       if (!pixelRatioSteppedDown) {
-        if (fpsSmoothed < 45) {
+        if (fpsSmoothed < 52) {
           lowFpsDuration += rawDt;
-          if (lowFpsDuration >= 2.0) {
+          if (lowFpsDuration >= 1.0) {
             pixelRatioSteppedDown = true;
             if (gameScene.renderer.getPixelRatio() > 1.0) {
               gameScene.renderer.setPixelRatio(1.0);

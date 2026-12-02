@@ -12,7 +12,11 @@ export interface BlockingWreckResult {
   swerveDirection: -1 | 1;
 }
 
-interface ActiveWreck {
+type WreckKind = 'technical' | 'interceptor' | 'roadblock';
+
+interface PooledWreck {
+  active: boolean;
+  kind: WreckKind;
   id: string;
   dist: number;
   laneOffset: number;
@@ -60,31 +64,86 @@ function getScorchTexture(): THREE.CanvasTexture | null {
 }
 
 /**
- * Manages physics-driven launching & tumbling burning vehicle wrecks on the highway for 15 seconds,
- * with asphalt scorch decals, flying 3D debris chunks, and pileup detection for trailing technicals.
+ * Manages pre-allocated pooled burning vehicle wrecks on the highway for 15 seconds.
+ * Eliminates all mid-game WebGL buffer creation/disposal stalls on vehicle explosions
+ * while preserving physics-driven 3D launch/tumble, scorch decals, and pileup detection.
  */
 export class WreckManager {
   private readonly scene: THREE.Scene;
   private readonly particles: ParticleSystem;
-  private wrecks: ActiveWreck[] = [];
+  private readonly pool: PooledWreck[] = [];
   private nextId = 1;
   private readonly scorchGeo = new THREE.PlaneGeometry(7.8, 9.6);
-  private readonly sharedScorchMat: THREE.MeshBasicMaterial;
 
   constructor(scene: THREE.Scene, particles: ParticleSystem) {
     this.scene = scene;
     this.particles = particles;
     this.scorchGeo.rotateX(-Math.PI / 2);
+
+    // Pre-allocate 10 pooled wreck slots (4 technical, 3 interceptor, 3 roadblock)
+    // already mounted in `scene` with visible = false so shaders compile at startup
+    this.preallocatePool('technical', 4);
+    this.preallocatePool('interceptor', 3);
+    this.preallocatePool('roadblock', 3);
+  }
+
+  private preallocatePool(kind: WreckKind, count: number): void {
     const scorchTex = getScorchTexture();
-    this.sharedScorchMat = new THREE.MeshBasicMaterial({
-      color: scorchTex ? 0xffffff : 0x110d0b,
-      map: scorchTex ?? undefined,
-      transparent: true,
-      opacity: 0.88,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-    });
+    for (let i = 0; i < count; i++) {
+      const mesh = createWreckMesh(kind);
+      mesh.visible = false;
+      this.scene.add(mesh);
+
+      const scorchMat = new THREE.MeshBasicMaterial({
+        color: scorchTex ? 0xffffff : 0x110d0b,
+        map: scorchTex ?? undefined,
+        transparent: true,
+        opacity: 0.88,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      });
+      const scorchMesh = new THREE.Mesh(this.scorchGeo, scorchMat);
+      scorchMesh.visible = false;
+      if (kind === 'roadblock') {
+        scorchMesh.scale.set(1.45, 1, 1.35);
+      }
+      this.scene.add(scorchMesh);
+
+      this.pool.push({
+        active: false,
+        kind,
+        id: '',
+        dist: 0,
+        laneOffset: 0,
+        position: new THREE.Vector3(),
+        groundY: 0,
+        vel: new THREE.Vector3(),
+        angVel: new THREE.Vector3(),
+        settled: false,
+        bounces: 0,
+        age: 0,
+        lifetime: WRECK_LIFETIME_SECONDS,
+        pileupTriggeredAlready: false,
+        mesh,
+        scorchMesh,
+        scorchMat,
+        emitTimer: 0,
+      });
+    }
+  }
+
+  private acquireSlot(kind: WreckKind): PooledWreck {
+    let oldestOfKind: PooledWreck | null = null;
+    for (let i = 0; i < this.pool.length; i++) {
+      const slot = this.pool[i];
+      if (slot.kind !== kind) continue;
+      if (!slot.active) return slot;
+      if (!oldestOfKind || slot.age > oldestOfKind.age) {
+        oldestOfKind = slot;
+      }
+    }
+    return oldestOfKind ?? this.pool[0];
   }
 
   spawnWreck(
@@ -92,63 +151,52 @@ export class WreckManager {
     laneOffset: number,
     position: THREE.Vector3,
     yaw: number,
-    kind: 'technical' | 'interceptor' | 'roadblock' = 'technical',
+    kind: WreckKind = 'technical',
     forwardVel?: THREE.Vector3
   ): string {
     const id = `wreck_${this.nextId++}`;
-    const mesh = createWreckMesh(kind);
+    const slot = this.acquireSlot(kind);
     const groundY = position.y;
-    mesh.position.copy(position);
-    mesh.position.y = groundY + 0.35;
-    mesh.rotation.y = yaw + (Math.random() - 0.5) * 0.35;
-    this.scene.add(mesh);
 
-    // Asphalt scorch decal beneath the detonation site (reuses pre-compiled scorch texture)
-    const scorchMat = this.sharedScorchMat.clone();
-    const scorchMesh = new THREE.Mesh(this.scorchGeo, scorchMat);
-    scorchMesh.position.set(position.x, groundY + 0.06, position.z);
-    scorchMesh.rotation.y = yaw;
-    if (kind === 'roadblock') {
-      scorchMesh.scale.set(1.45, 1, 1.35);
-    }
-    this.scene.add(scorchMesh);
+    slot.active = true;
+    slot.id = id;
+    slot.dist = dist;
+    slot.laneOffset = laneOffset;
+    slot.position.copy(position);
+    slot.groundY = groundY;
+    slot.settled = false;
+    slot.bounces = 0;
+    slot.age = 0;
+    slot.lifetime = WRECK_LIFETIME_SECONDS;
+    slot.pileupTriggeredAlready = false;
+    slot.emitTimer = 0;
 
-    // Physics launch velocity & 3D tumble
+    slot.mesh.position.set(position.x, groundY + 0.35, position.z);
+    slot.mesh.rotation.set(0, yaw + (Math.random() - 0.5) * 0.35, 0);
+    slot.mesh.scale.set(1, 1, 1);
+    slot.mesh.visible = true;
+
+    slot.scorchMesh.position.set(position.x, groundY + 0.06, position.z);
+    slot.scorchMesh.rotation.set(0, yaw, 0);
+    slot.scorchMat.opacity = 0.88;
+    slot.scorchMesh.visible = true;
+
     const isHeavy = kind === 'roadblock';
-    const launchVel = new THREE.Vector3(
+    slot.vel.set(
       (Math.random() - 0.5) * (isHeavy ? 4.5 : 8.5),
       isHeavy ? 5.2 + Math.random() * 2.2 : 6.8 + Math.random() * 3.4,
       (Math.random() - 0.5) * (isHeavy ? 4.5 : 8.5)
     );
     if (forwardVel && !isHeavy) {
-      launchVel.addScaledVector(forwardVel, 0.55);
+      slot.vel.addScaledVector(forwardVel, 0.55);
     }
 
     const spinScale = isHeavy ? 1.8 : 4.2;
-    const angVel = new THREE.Vector3(
+    slot.angVel.set(
       (Math.random() - 0.5) * spinScale,
       (Math.random() - 0.5) * spinScale * 0.9,
       (Math.random() > 0.5 ? 1 : -1) * (1.8 + Math.random() * spinScale * 0.7)
     );
-
-    this.wrecks.push({
-      id,
-      dist,
-      laneOffset,
-      position: position.clone(),
-      groundY,
-      vel: launchVel,
-      angVel,
-      settled: false,
-      bounces: 0,
-      age: 0,
-      lifetime: WRECK_LIFETIME_SECONDS,
-      pileupTriggeredAlready: false,
-      mesh,
-      scorchMesh,
-      scorchMat,
-      emitTimer: 0,
-    });
 
     const blastScale = kind === 'roadblock' ? 1.55 : kind === 'interceptor' ? 1.3 : 1.15;
     this.particles.emitExplosion(position, blastScale);
@@ -172,10 +220,12 @@ export class WreckManager {
     laneOffset: number,
     lookaheadMeters = 28
   ): BlockingWreckResult | null {
-    let closest: ActiveWreck | null = null;
+    let closest: PooledWreck | null = null;
     let closestAhead = Infinity;
 
-    for (const w of this.wrecks) {
+    for (let i = 0; i < this.pool.length; i++) {
+      const w = this.pool[i];
+      if (!w.active) continue;
       const ahead = w.dist - dist;
       if (ahead < -2.5 || ahead > lookaheadMeters) continue;
       if (Math.abs(w.laneOffset - laneOffset) > 3.6) continue;
@@ -213,21 +263,27 @@ export class WreckManager {
   }
 
   getActiveCount(): number {
-    return this.wrecks.length;
+    let count = 0;
+    for (let i = 0; i < this.pool.length; i++) {
+      if (this.pool[i].active) count++;
+    }
+    return count;
   }
 
   update(dt: number): void {
     const clampedDt = Math.min(dt, 0.1);
-    for (let i = this.wrecks.length - 1; i >= 0; i--) {
-      const w = this.wrecks[i];
-      w.age += clampedDt;
+    for (let i = 0; i < this.pool.length; i++) {
+      const w = this.pool[i];
+      if (!w.active) continue;
 
+      w.age += clampedDt;
       if (w.age >= w.lifetime) {
-        this.removeWreckAt(i);
+        w.active = false;
+        w.mesh.visible = false;
+        w.scorchMesh.visible = false;
         continue;
       }
 
-      // Physics launch, 3D tumble, and asphalt bounce before settling
       if (!w.settled) {
         w.vel.y -= WRECK_GRAVITY * clampedDt;
         w.mesh.position.addScaledVector(w.vel, clampedDt);
@@ -251,7 +307,6 @@ export class WreckManager {
             w.settled = true;
             w.vel.set(0, 0, 0);
             w.angVel.set(0, 0, 0);
-            // Snap to a grounded tilted/overturned resting angle
             const flipped = Math.abs(Math.sin(w.mesh.rotation.z)) > 0.72;
             w.mesh.rotation.x = THREE.MathUtils.clamp(w.mesh.rotation.x, -0.22, 0.22);
             w.mesh.rotation.z = flipped
@@ -261,12 +316,10 @@ export class WreckManager {
           }
         }
 
-        // Keep emission & scorch center synced as the wreck tumbles
         w.position.copy(w.mesh.position);
         w.scorchMesh.position.set(w.mesh.position.x, w.groundY + 0.06, w.mesh.position.z);
       }
 
-      // Sink/fade out smoothly in the final 1.8s
       const remaining = w.lifetime - w.age;
       if (remaining < 1.8) {
         const s = Math.max(0.05, remaining / 1.8);
@@ -287,32 +340,33 @@ export class WreckManager {
   }
 
   reset(): void {
-    for (let i = this.wrecks.length - 1; i >= 0; i--) {
-      this.removeWreckAt(i);
+    for (let i = 0; i < this.pool.length; i++) {
+      const w = this.pool[i];
+      w.active = false;
+      w.mesh.visible = false;
+      w.scorchMesh.visible = false;
     }
     this.nextId = 1;
   }
 
   dispose(): void {
-    this.reset();
-    this.scorchGeo.dispose();
-  }
-
-  private removeWreckAt(index: number): void {
-    const w = this.wrecks[index];
-    this.scene.remove(w.mesh);
-    this.scene.remove(w.scorchMesh);
-    w.scorchMat.dispose();
-    w.mesh.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.geometry.dispose();
-        if (Array.isArray(obj.material)) {
-          obj.material.forEach((m) => m.dispose());
-        } else {
-          obj.material.dispose();
+    for (let i = 0; i < this.pool.length; i++) {
+      const w = this.pool[i];
+      this.scene.remove(w.mesh);
+      this.scene.remove(w.scorchMesh);
+      w.scorchMat.dispose();
+      w.mesh.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry.dispose();
+          if (Array.isArray(obj.material)) {
+            obj.material.forEach((m) => m.dispose());
+          } else {
+            obj.material.dispose();
+          }
         }
-      }
-    });
-    this.wrecks.splice(index, 1);
+      });
+    }
+    this.pool.length = 0;
+    this.scorchGeo.dispose();
   }
 }

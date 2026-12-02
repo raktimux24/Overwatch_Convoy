@@ -56,6 +56,9 @@ export class SoundEngine implements ISoundEngine {
   private lastRpgBeepAt = 0;
   private lastMissileBeepAt = 0;
   private lastEnemyFireAt = 0;
+  private lastExplosionAt = 0;
+  private lastHitChassisAt = 0;
+  private lastHitWeakpointAt = 0;
 
   public init(): void {
     if (typeof window === 'undefined') return;
@@ -498,6 +501,8 @@ export class SoundEngine implements ISoundEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const t = ctx.currentTime;
+    if (t - this.lastHitChassisAt < 0.035) return;
+    this.lastHitChassisAt = t;
 
     // Loud, crunchy supersonic steel THWACK-CLANG (cuts clearly over rifle tail!)
     this.createTone(ctx, 'sine', t, 0.15, 240, 58, 0.85, false, true, 0.0004);
@@ -514,6 +519,8 @@ export class SoundEngine implements ISoundEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const t = ctx.currentTime;
+    if (t - this.lastHitWeakpointAt < 0.035) return;
+    this.lastHitWeakpointAt = t;
 
     // Razor-sharp armor-piercing CRACK-PING + heavy metallic crunch
     this.createTone(ctx, 'sine', t, 0.13, 210, 54, 0.72, false, true, 0.0004);
@@ -557,6 +564,18 @@ export class SoundEngine implements ISoundEngine {
         : Math.max(0.28, Math.min(1.0, intensity));
 
     const t = ctx.currentTime;
+    const elapsed = t - this.lastExplosionAt;
+    // Prevent Web Audio node storms on rapid chain-detonations
+    if (elapsed < 0.065) return;
+    this.lastExplosionAt = t;
+
+    if (elapsed < 0.14) {
+      // Lightweight secondary chain thump (2 nodes instead of 14)
+      this.createTone(ctx, 'sine', t, 0.52, 86, 22, 0.72 * scale, false, false, 0.001);
+      this.createNoiseBurst(ctx, t, 0.34, 'lowpass', 720, 140, 0.8, 0.55 * scale, true, false, false, 0.002);
+      return;
+    }
+
     this.duckBed(0.38, 0.55);
 
     // 1. Deep 0.6s+ sub-bass shockwave (90Hz -> 20Hz)

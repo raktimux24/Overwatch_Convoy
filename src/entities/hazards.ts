@@ -71,6 +71,7 @@ export class HazardManager {
 
   private scenario: ScenarioConfig = SCENARIOS.canyon_dusk;
   private clusters: FuelDrumCluster[] = [];
+  private readonly drumPool: VehicleMeshHandle[] = [];
   private readonly raycastTargets: THREE.Object3D[] = [];
   private nextId = 1;
   private thermalActive = false;
@@ -127,7 +128,14 @@ export class HazardManager {
 
   spawnClusterAt(dist: number, laneOffset: number): string {
     const id = `hazard_drum_${this.nextId++}`;
-    const handle = createFuelDrumMesh(id);
+    let handle = this.drumPool.pop();
+    if (handle) {
+      handle.resetForPool(id);
+      handle.group.visible = true;
+    } else {
+      handle = createFuelDrumMesh(id);
+      this.scene.add(handle.group);
+    }
 
     const basePos = this.highway.getPointAt(dist).clone();
     const right = this.highway.getRightAt(dist);
@@ -136,8 +144,6 @@ export class HazardManager {
     handle.group.position.copy(basePos);
     handle.group.rotation.y = Math.random() * Math.PI * 2;
     handle.setThermalHighlight(this.thermalActive);
-
-    this.scene.add(handle.group);
 
     this.clusters.push({
       id,
@@ -229,11 +235,13 @@ export class HazardManager {
   }
 
   reset(): void {
-    for (const c of this.clusters) {
-      this.scene.remove(c.handle.group);
-      c.handle.dispose();
+    // Return fuel drum meshes to pool without disposing WebGL buffers
+    for (let i = 0; i < this.clusters.length; i++) {
+      const c = this.clusters[i];
+      c.handle.group.visible = false;
+      this.drumPool.push(c.handle);
     }
-    this.clusters = [];
+    this.clusters.length = 0;
     this.nextId = 1;
     this.thermalActive = false;
     this.populateHighway();
@@ -244,6 +252,11 @@ export class HazardManager {
       this.scene.remove(c.handle.group);
       c.handle.dispose();
     }
-    this.clusters = [];
+    this.clusters.length = 0;
+    for (const h of this.drumPool) {
+      this.scene.remove(h.group);
+      h.dispose();
+    }
+    this.drumPool.length = 0;
   }
 }

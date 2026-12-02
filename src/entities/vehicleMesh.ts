@@ -28,7 +28,34 @@ export interface VehicleMeshHandle {
   setBurningTint(burning: boolean): void;
   setHoodPopped(popped: boolean): void;
   setHitFlash(intensity: number): void;
+  resetForPool(newEntityId: string): void;
   dispose(): void;
+}
+
+function finalizeHandle(handle: Omit<VehicleMeshHandle, 'resetForPool'>): VehicleMeshHandle {
+  const full = handle as VehicleMeshHandle;
+  full.resetForPool = (newEntityId: string) => {
+    for (let i = 0; i < full.hitboxes.length; i++) {
+      const hb = full.hitboxes[i];
+      (hb.userData as HitboxUserData).entityId = newEntityId;
+      hb.visible = true;
+    }
+    for (let i = 0; i < full.wheels.length; i++) {
+      full.wheels[i].visible = true;
+      full.wheels[i].scale.set(1, 1, 1);
+      full.wheels[i].rotation.set(0, 0, 0);
+    }
+    full.setGunnerNeutralized(false);
+    full.setBurningTint(false);
+    full.setHoodPopped(false);
+    full.setHitFlash(0);
+    full.group.rotation.set(0, 0, 0);
+    full.group.scale.set(1, 1, 1);
+    if (full.laserBeam) {
+      full.laserBeam.visible = false;
+    }
+  };
+  return full;
 }
 
 // Shared invisible raycastable material for generous weak-point hit-collider shells
@@ -777,7 +804,7 @@ export function createDuneTechnicalMesh(entityId: string): VehicleMeshHandle {
 
   const setThermalHighlight = createThermalController(weakRecords);
 
-  return {
+  return finalizeHandle({
     group,
     hitboxes,
     wheels,
@@ -811,7 +838,7 @@ export function createDuneTechnicalMesh(entityId: string): VehicleMeshHandle {
     dispose() {
       disposeGroup(group);
     },
-  };
+  });
 }
 
 /**
@@ -1031,7 +1058,7 @@ export function createInterceptorMesh(entityId: string): VehicleMeshHandle {
 
   const setThermalHighlight = createThermalController(weakRecords);
 
-  return {
+  return finalizeHandle({
     group,
     hitboxes,
     wheels,
@@ -1059,7 +1086,7 @@ export function createInterceptorMesh(entityId: string): VehicleMeshHandle {
     dispose() {
       disposeGroup(group);
     },
-  };
+  });
 }
 
 /**
@@ -1226,7 +1253,7 @@ export function createRoadblockRigMesh(entityId: string): VehicleMeshHandle {
 
   const setThermalHighlight = createThermalController(weakRecords);
 
-  return {
+  return finalizeHandle({
     group,
     hitboxes,
     wheels,
@@ -1247,7 +1274,7 @@ export function createRoadblockRigMesh(entityId: string): VehicleMeshHandle {
     dispose() {
       disposeGroup(group);
     },
-  };
+  });
 }
 
 /**
@@ -1677,7 +1704,7 @@ export function createRpgSpotterMesh(entityId: string): VehicleMeshHandle {
 
   const setThermalHighlight = createThermalController(weakRecords);
 
-  return {
+  return finalizeHandle({
     group,
     hitboxes,
     wheels: [],
@@ -1692,7 +1719,7 @@ export function createRpgSpotterMesh(entityId: string): VehicleMeshHandle {
     dispose() {
       disposeGroup(group);
     },
-  };
+  });
 }
 
 /**
@@ -1783,7 +1810,7 @@ export function createFuelDrumMesh(entityId: string): VehicleMeshHandle {
 
   const setThermalHighlight = createThermalController(weakRecords);
 
-  return {
+  return finalizeHandle({
     group,
     hitboxes,
     wheels: [],
@@ -1796,7 +1823,7 @@ export function createFuelDrumMesh(entityId: string): VehicleMeshHandle {
     dispose() {
       disposeGroup(group);
     },
-  };
+  });
 }
 
 /**
@@ -2008,7 +2035,7 @@ export function createRoadsideSoldierMesh(entityId: string): VehicleMeshHandle {
 
   const setThermalHighlight = createThermalController(weakRecords);
 
-  return {
+  return finalizeHandle({
     group,
     hitboxes,
     wheels: [],
@@ -2022,7 +2049,7 @@ export function createRoadsideSoldierMesh(entityId: string): VehicleMeshHandle {
     dispose() {
       disposeGroup(group);
     },
-  };
+  });
 }
 
 /**
@@ -2182,7 +2209,7 @@ export function createMissileLauncherMesh(entityId: string): VehicleMeshHandle {
 
   const setThermalHighlight = createThermalController(weakRecords);
 
-  return {
+  return finalizeHandle({
     group,
     hitboxes,
     wheels: [],
@@ -2197,7 +2224,7 @@ export function createMissileLauncherMesh(entityId: string): VehicleMeshHandle {
     dispose() {
       disposeGroup(group);
     },
-  };
+  });
 }
 
 /**
@@ -2304,7 +2331,7 @@ export function createBarricadeChicaneMesh(entityId: string): VehicleMeshHandle 
 
   const setThermalHighlight = createThermalController(weakRecords);
 
-  return {
+  return finalizeHandle({
     group,
     hitboxes,
     wheels: [],
@@ -2324,5 +2351,5 @@ export function createBarricadeChicaneMesh(entityId: string): VehicleMeshHandle 
     dispose() {
       disposeGroup(group);
     },
-  };
+  });
 }

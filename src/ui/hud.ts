@@ -106,6 +106,11 @@ export class HUDController {
   private lastScenarioName = '';
   private lastRifleLabel = '';
   private lastZoomLabel = '';
+  private lastRingOffsetStr = '';
+  private lastProgressStr = '';
+  private lastThermalStr = '';
+  private lastThermalBadgeStr = '';
+  private lastReloadStr = '';
   private hitMarkerTimer: number | null = null;
   private killFlashTimer: number | null = null;
 
@@ -476,7 +481,11 @@ export class HUDController {
     // Thermal & Time-dilation screen overlays
     this.thermalOverlay.classList.toggle('is-active', playing && state.thermalActive);
     if (playing && state.thermalActive) {
-      this.thermalBadge.textContent = `FLIR THERMAL  ${state.thermalRemaining.toFixed(1)}s`;
+      const badgeStr = `FLIR THERMAL  ${state.thermalRemaining.toFixed(1)}s`;
+      if (badgeStr !== this.lastThermalBadgeStr) {
+        this.lastThermalBadgeStr = badgeStr;
+        this.thermalBadge.textContent = badgeStr;
+      }
     }
     this.dilationOverlay.classList.toggle('is-active', playing && state.timeDilationActive);
 
@@ -504,8 +513,11 @@ export class HUDController {
 
     this.unscopedReticle.classList.toggle('is-bolt', state.boltCycling && !state.reloading);
     this.unscopedReticle.classList.toggle('is-reload', state.reloading || state.ammo === 0);
-    const ringOffset = RETICLE_RING_CIRCUMFERENCE * (1 - ringRatio);
-    this.unscopedRingProgress.setAttribute('stroke-dashoffset', ringOffset.toFixed(2));
+    const ringOffsetStr = (RETICLE_RING_CIRCUMFERENCE * (1 - ringRatio)).toFixed(2);
+    if (ringOffsetStr !== this.lastRingOffsetStr) {
+      this.lastRingOffsetStr = ringOffsetStr;
+      this.unscopedRingProgress.setAttribute('stroke-dashoffset', ringOffsetStr);
+    }
 
     // Sync optional scenario/rifle/zoom telemetry fields
     if (state.scenarioName && state.scenarioName !== this.lastScenarioName) {
@@ -535,7 +547,11 @@ export class HUDController {
     // Convoy distance progress
     const dist = Math.max(0, Math.min(state.totalDistance, state.distance));
     const distRatio = state.totalDistance > 0 ? dist / state.totalDistance : 0;
-    this.progressFillEl.style.transform = `scaleX(${distRatio.toFixed(4)})`;
+    const progressStr = `scaleX(${distRatio.toFixed(4)})`;
+    if (progressStr !== this.lastProgressStr) {
+      this.lastProgressStr = progressStr;
+      this.progressFillEl.style.transform = progressStr;
+    }
 
     const distText = `${Math.round(dist).toLocaleString()}m / ${Math.round(state.totalDistance).toLocaleString()}m`;
     if (distText !== this.lastDistText) {
@@ -647,7 +663,11 @@ export class HUDController {
 
     if (state.reloading) {
       const p = Math.max(0, Math.min(1, state.reloadProgress));
-      this.reloadFillEl.style.transform = `scaleX(${p.toFixed(3)})`;
+      const reloadStr = `scaleX(${p.toFixed(3)})`;
+      if (reloadStr !== this.lastReloadStr) {
+        this.lastReloadStr = reloadStr;
+        this.reloadFillEl.style.transform = reloadStr;
+      }
     }
 
     // Thermal Pulse Bar
@@ -670,7 +690,11 @@ export class HUDController {
       this.lastThermalText = thermalText;
       this.thermalStatusEl.textContent = thermalText;
     }
-    this.thermalFillEl.style.transform = `scaleX(${thermalRatio.toFixed(3)})`;
+    const thermalStr = `scaleX(${thermalRatio.toFixed(3)})`;
+    if (thermalStr !== this.lastThermalStr) {
+      this.lastThermalStr = thermalStr;
+      this.thermalFillEl.style.transform = thermalStr;
+    }
 
     // Threat Directional Chevrons
     let hasRpgLock = false;

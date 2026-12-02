@@ -23,7 +23,13 @@ export interface BallisticsCallbacks {
   onBarrelDetonated?: (hitPoint: THREE.Vector3) => void;
 }
 
-interface ActiveProjectile {
+const MAX_TRAIL_SEGMENTS = 64;
+const MAX_TRAIL_POINTS = MAX_TRAIL_SEGMENTS + 1;
+const VERTICES_PER_SEGMENT = 12; // 2 crossed quads = 4 tris = 12 vertices
+const POOL_SIZE = 8;
+
+interface PooledProjectile {
+  inUse: boolean;
   origin: THREE.Vector3;
   position: THREE.Vector3;
   velocity: THREE.Vector3;
@@ -33,6 +39,10 @@ interface ActiveProjectile {
   maxAge: number;
   alive: boolean;
   trailPoints: THREE.Vector3[];
+  trailPointCount: number;
+  trailPositions: Float32Array;
+  trailPosAttr: THREE.BufferAttribute;
+  trailGeo: THREE.BufferGeometry;
   trailMesh: THREE.Mesh;
   trailMaterial: THREE.MeshBasicMaterial;
   tracerHead: THREE.Mesh;
@@ -44,9 +54,9 @@ const SUB_STEPS_PER_FRAME = 4;
 const VAPOR_HALF_WIDTH = 0.055;
 
 /**
- * Simulates physical sniper projectiles (450 m/s, 22 m/s^2 gravity drop),
- * sub-stepped segment raycasting against enemies, fuel drums, and terrain,
- * translucent white fading vapor trail ribbons, and live laser rangefinder.
+ * Simulates physical sniper projectiles with sub-stepped segment raycasting,
+ * live laser rangefinder, and a zero-allocation pooled vapor-trail ribbon system
+ * (8 pre-allocated slots with fixed Float32Array DynamicDrawUsage VBOs).
  */
 export class BallisticsSystem {
   private readonly scene: THREE.Scene;
@@ -56,7 +66,8 @@ export class BallisticsSystem {
   private readonly callbacks: BallisticsCallbacks;
   private rifle: RifleConfig = RIFLES.m24_tactical;
 
-  private projectiles: ActiveProjectile[] = [];
+  private readonly pool: PooledProjectile[] = [];
+  private activeCount = 0;
   private readonly combinedTargets: THREE.Object3D[] = [];
   private readonly raycaster = new THREE.Raycaster();
   private readonly segDir = new THREE.Vector3();
@@ -65,6 +76,8 @@ export class BallisticsSystem {
   private readonly upVec = new THREE.Vector3(0, 1, 0);
   private readonly muzzlePos = new THREE.Vector3();
   private readonly lookTarget = new THREE.Vector3();
+  private readonly dirNorm = new THREE.Vector3();
+  private readonly visualStart = new THREE.Vector3();
   private readonly tracerGeo = new THREE.BoxGeometry(0.11, 0.11, 2.2);
   private readonly tracerMat = new THREE.MeshBasicMaterial({
     color: 0xfff1b5,
@@ -83,6 +96,64 @@ export class BallisticsSystem {
     this.hazards = hazards;
     this.particles = particles;
     this.callbacks = callbacks;
+
+    // Pre-allocate 8 pooled projectile slots with fixed DynamicDrawUsage VBOs
+    for (let i = 0; i < POOL_SIZE; i++) {
+      const trailPositions = new Float32Array(MAX_TRAIL_SEGMENTS * VERTICES_PER_SEGMENT * 3);
+      const trailPosAttr = new THREE.BufferAttribute(trailPositions, 3);
+      trailPosAttr.setUsage(THREE.DynamicDrawUsage);
+
+      const trailGeo = new THREE.BufferGeometry();
+      trailGeo.setAttribute('position', trailPosAttr);
+      trailGeo.setDrawRange(0, 0);
+
+      const trailMaterial = new THREE.MeshBasicMaterial({
+        color: 0xf7fbff,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      });
+
+      const trailMesh = new THREE.Mesh(trailGeo, trailMaterial);
+      trailMesh.frustumCulled = false;
+      trailMesh.matrixAutoUpdate = false;
+      trailMesh.visible = false;
+      this.scene.add(trailMesh);
+
+      const tracerHead = new THREE.Mesh(this.tracerGeo, this.tracerMat);
+      tracerHead.matrixAutoUpdate = false;
+      tracerHead.visible = false;
+      this.scene.add(tracerHead);
+
+      const trailPoints: THREE.Vector3[] = [];
+      for (let k = 0; k < MAX_TRAIL_POINTS; k++) {
+        trailPoints.push(new THREE.Vector3());
+      }
+
+      this.pool.push({
+        inUse: false,
+        origin: new THREE.Vector3(),
+        position: new THREE.Vector3(),
+        velocity: new THREE.Vector3(),
+        gravity: RIFLES.m24_tactical.gravity,
+        damageMult: RIFLES.m24_tactical.damageMult,
+        age: 0,
+        maxAge: 2.0,
+        alive: false,
+        trailPoints,
+        trailPointCount: 0,
+        trailPositions,
+        trailPosAttr,
+        trailGeo,
+        trailMesh,
+        trailMaterial,
+        tracerHead,
+        trailFadeAge: 0,
+      });
+    }
   }
 
   /**
@@ -94,73 +165,72 @@ export class BallisticsSystem {
     this.enemies.setRifle(rifle);
   }
 
+  private acquireSlot(): PooledProjectile {
+    let oldestFading: PooledProjectile | null = null;
+    let oldestAny = this.pool[0];
+
+    for (let i = 0; i < this.pool.length; i++) {
+      const slot = this.pool[i];
+      if (!slot.inUse) {
+        this.activeCount++;
+        return slot;
+      }
+      if (!slot.alive && (!oldestFading || slot.trailFadeAge > oldestFading.trailFadeAge)) {
+        oldestFading = slot;
+      }
+      if (slot.age > oldestAny.age) {
+        oldestAny = slot;
+      }
+    }
+    return oldestFading ?? oldestAny;
+  }
+
   /**
    * Fires a zero-spread physical round from `origin` along unit `direction`
    * using the active rifle's muzzle velocity, flat gravity curve, and max range.
    */
   fire(origin: THREE.Vector3, direction: THREE.Vector3, scoped = false): void {
-    const dirNorm = direction.clone().normalize();
-    const startPos = origin.clone();
-    const vel = dirNorm.clone().multiplyScalar(this.rifle.bulletVelocity);
-    const maxAge = this.rifle.maxRange / Math.max(100, this.rifle.bulletVelocity) + 0.25;
+    this.dirNorm.copy(direction).normalize();
+    this.visualStart.copy(origin).addScaledVector(this.dirNorm, 2.2);
 
-    // Offset initial vapor trail slightly forward so it doesn't clip the camera near plane
-    const visualStart = startPos.clone().addScaledVector(dirNorm, 2.2);
-
-    // Emit crisp bloom-ready rifle muzzle flash at weapon barrel offset when firing unscoped
     if (!scoped) {
-      this.sideVec.crossVectors(dirNorm, this.upVec);
+      this.sideVec.crossVectors(this.dirNorm, this.upVec);
       if (this.sideVec.lengthSq() > 1e-4) {
         this.sideVec.normalize();
       } else {
         this.sideVec.set(1, 0, 0);
       }
       this.muzzlePos
-        .copy(startPos)
-        .addScaledVector(dirNorm, 2.15)
+        .copy(origin)
+        .addScaledVector(this.dirNorm, 2.15)
         .addScaledVector(this.sideVec, 0.28)
         .addScaledVector(this.upVec, -0.22);
-      this.particles.emitRifleMuzzleFlash(this.muzzlePos, dirNorm);
+      this.particles.emitRifleMuzzleFlash(this.muzzlePos, this.dirNorm);
     }
 
-    const trailGeo = new THREE.BufferGeometry();
-    const trailMat = new THREE.MeshBasicMaterial({
-      color: 0xf7fbff,
-      transparent: true,
-      opacity: 0.72,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      toneMapped: false,
-    });
-    const trailMesh = new THREE.Mesh(trailGeo, trailMat);
-    trailMesh.frustumCulled = false;
-    trailMesh.matrixAutoUpdate = false;
-    this.scene.add(trailMesh);
+    const slot = this.acquireSlot();
+    slot.inUse = true;
+    slot.alive = true;
+    slot.origin.copy(origin);
+    slot.position.copy(origin);
+    slot.velocity.copy(this.dirNorm).multiplyScalar(this.rifle.bulletVelocity);
+    slot.gravity = this.rifle.gravity;
+    slot.damageMult = this.rifle.damageMult;
+    slot.age = 0;
+    slot.maxAge = this.rifle.maxRange / Math.max(100, this.rifle.bulletVelocity) + 0.25;
+    slot.trailFadeAge = 0;
 
-    const tracerHead = new THREE.Mesh(this.tracerGeo, this.tracerMat);
-    tracerHead.matrixAutoUpdate = false;
-    tracerHead.position.copy(visualStart);
-    this.lookTarget.copy(visualStart).add(dirNorm);
-    tracerHead.lookAt(this.lookTarget);
-    tracerHead.updateMatrix();
-    this.scene.add(tracerHead);
+    slot.trailPoints[0].copy(this.visualStart);
+    slot.trailPointCount = 1;
+    slot.trailGeo.setDrawRange(0, 0);
+    slot.trailMaterial.opacity = 0.72;
+    slot.trailMesh.visible = true;
 
-    this.projectiles.push({
-      origin: startPos.clone(),
-      position: startPos,
-      velocity: vel,
-      gravity: this.rifle.gravity,
-      damageMult: this.rifle.damageMult,
-      age: 0,
-      maxAge,
-      alive: true,
-      trailPoints: [visualStart],
-      trailMesh,
-      trailMaterial: trailMat,
-      tracerHead,
-      trailFadeAge: 0,
-    });
+    slot.tracerHead.position.copy(this.visualStart);
+    this.lookTarget.copy(this.visualStart).add(this.dirNorm);
+    slot.tracerHead.lookAt(this.lookTarget);
+    slot.tracerHead.updateMatrix();
+    slot.tracerHead.visible = true;
   }
 
   /**
@@ -181,7 +251,7 @@ export class BallisticsSystem {
    */
   update(dt: number, terrainTargets: THREE.Object3D[] = []): void {
     const clampedDt = Math.min(dt, 0.1);
-    if (this.projectiles.length === 0) return;
+    if (this.activeCount === 0) return;
 
     const enemyTargets = this.enemies.getRaycastTargets();
     const hazardTargets = this.hazards.getRaycastTargets();
@@ -193,19 +263,18 @@ export class BallisticsSystem {
 
     const subDt = clampedDt / SUB_STEPS_PER_FRAME;
 
-    for (let i = this.projectiles.length - 1; i >= 0; i--) {
-      const p = this.projectiles[i];
+    for (let i = 0; i < this.pool.length; i++) {
+      const p = this.pool[i];
+      if (!p.inUse) continue;
 
       if (p.alive) {
         for (let step = 0; step < SUB_STEPS_PER_FRAME; step++) {
           if (!p.alive) break;
           p.age += subDt;
 
-          // Symplectic Euler ballistic drop using active rifle gravity
           p.velocity.y -= p.gravity * subDt;
           this.nextPos.copy(p.position).addScaledVector(p.velocity, subDt);
 
-          // Segment raycast from p.position -> this.nextPos so 450 m/s rounds never tunnel
           this.segDir.subVectors(this.nextPos, p.position);
           const segLen = this.segDir.length();
           if (segLen > 0.0001) {
@@ -218,7 +287,7 @@ export class BallisticsSystem {
             if (hits.length > 0) {
               const hit = hits[0];
               p.position.copy(hit.point);
-              p.trailPoints.push(hit.point.clone());
+              this.appendTrailPoint(p, hit.point);
               p.alive = false;
               this.handleImpact(p, hit);
               break;
@@ -227,14 +296,12 @@ export class BallisticsSystem {
 
           p.position.copy(this.nextPos);
 
-          // Ground floor safety fallback
           if (p.position.y < -15 || p.age >= p.maxAge) {
             p.alive = false;
           }
         }
 
-        // Record trail point once per frame for smooth curved arc
-        p.trailPoints.push(p.position.clone());
+        this.appendTrailPoint(p, p.position);
         this.rebuildTrailRibbon(p);
 
         if (p.alive) {
@@ -252,13 +319,26 @@ export class BallisticsSystem {
         p.trailMaterial.opacity = 0.72 * fade * fade;
 
         if (p.trailFadeAge >= VAPOR_TRAIL_FADE_SECONDS) {
-          this.removeProjectileAt(i);
+          p.inUse = false;
+          p.trailMesh.visible = false;
+          p.tracerHead.visible = false;
+          p.trailGeo.setDrawRange(0, 0);
+          this.activeCount = Math.max(0, this.activeCount - 1);
         }
       }
     }
   }
 
-  private handleImpact(p: ActiveProjectile, hit: THREE.Intersection): void {
+  private appendTrailPoint(p: PooledProjectile, pt: THREE.Vector3): void {
+    if (p.trailPointCount < MAX_TRAIL_POINTS) {
+      p.trailPoints[p.trailPointCount++].copy(pt);
+    } else {
+      // Update final tip point if projectile exceeds 64 frames
+      p.trailPoints[MAX_TRAIL_POINTS - 1].copy(pt);
+    }
+  }
+
+  private handleImpact(p: PooledProjectile, hit: THREE.Intersection): void {
     const userData = hit.object.userData as Partial<HitboxUserData> | undefined;
     const distance = Math.round(p.origin.distanceTo(hit.point));
 
@@ -312,7 +392,6 @@ export class BallisticsSystem {
       }
     }
 
-    // Terrain / canyon rock / asphalt miss: big high-visibility dust/dirt geyser plume + ricochet sparks
     const normal = hit.face?.normal;
     this.particles.emitTerrainImpact(hit.point, normal);
     this.callbacks.onHit?.({
@@ -326,16 +405,17 @@ export class BallisticsSystem {
   }
 
   /**
-   * Builds a crossed-ribbon mesh along the bullet's parabolic trajectory
-   * so the translucent white vapor trail is clearly visible from any angle.
+   * Updates the pre-allocated DynamicDrawUsage ribbon VBO in-place with zero allocations.
    */
-  private rebuildTrailRibbon(p: ActiveProjectile): void {
+  private rebuildTrailRibbon(p: PooledProjectile): void {
     const pts = p.trailPoints;
-    const n = pts.length;
-    if (n < 2) return;
+    const n = p.trailPointCount;
+    if (n < 2) {
+      p.trailGeo.setDrawRange(0, 0);
+      return;
+    }
 
-    // 2 crossed ribbons (horizontal + vertical) => 2 * (n - 1) quads => 12 vertices per segment
-    const positions = new Float32Array((n - 1) * 12 * 3);
+    const positions = p.trailPositions;
     let offset = 0;
 
     for (let i = 0; i < n - 1; i++) {
@@ -353,7 +433,6 @@ export class BallisticsSystem {
         this.sideVec.normalize();
       }
 
-      // Taper width slightly thicker further downrange so it stays readable through 8x scope
       const wA = VAPOR_HALF_WIDTH * (0.6 + (i / n) * 0.9);
       const wB = VAPOR_HALF_WIDTH * (0.6 + ((i + 1) / n) * 0.9);
 
@@ -365,49 +444,51 @@ export class BallisticsSystem {
       const szB = this.sideVec.z * wB;
 
       // Ribbon 1 (horizontal spread)
-      // Tri 1
       positions[offset++] = a.x - sxA; positions[offset++] = a.y - syA; positions[offset++] = a.z - szA;
       positions[offset++] = a.x + sxA; positions[offset++] = a.y + syA; positions[offset++] = a.z + szA;
       positions[offset++] = b.x + sxB; positions[offset++] = b.y + syB; positions[offset++] = b.z + szB;
-      // Tri 2
+
       positions[offset++] = a.x - sxA; positions[offset++] = a.y - syA; positions[offset++] = a.z - szA;
       positions[offset++] = b.x + sxB; positions[offset++] = b.y + syB; positions[offset++] = b.z + szB;
       positions[offset++] = b.x - sxB; positions[offset++] = b.y - syB; positions[offset++] = b.z - szB;
 
       // Ribbon 2 (vertical spread)
-      // Tri 1
       positions[offset++] = a.x; positions[offset++] = a.y - wA; positions[offset++] = a.z;
       positions[offset++] = a.x; positions[offset++] = a.y + wA; positions[offset++] = a.z;
       positions[offset++] = b.x; positions[offset++] = b.y + wB; positions[offset++] = b.z;
-      // Tri 2
+
       positions[offset++] = a.x; positions[offset++] = a.y - wA; positions[offset++] = a.z;
       positions[offset++] = b.x; positions[offset++] = b.y + wB; positions[offset++] = b.z;
       positions[offset++] = b.x; positions[offset++] = b.y - wB; positions[offset++] = b.z;
     }
 
-    p.trailMesh.geometry.dispose();
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions.subarray(0, offset), 3));
-    p.trailMesh.geometry = geo;
-  }
-
-  private removeProjectileAt(index: number): void {
-    const p = this.projectiles[index];
-    this.scene.remove(p.trailMesh);
-    this.scene.remove(p.tracerHead);
-    p.trailMesh.geometry.dispose();
-    p.trailMaterial.dispose();
-    this.projectiles.splice(index, 1);
+    p.trailPosAttr.needsUpdate = true;
+    p.trailGeo.setDrawRange(0, offset / 3);
   }
 
   reset(): void {
-    for (let i = this.projectiles.length - 1; i >= 0; i--) {
-      this.removeProjectileAt(i);
+    for (let i = 0; i < this.pool.length; i++) {
+      const p = this.pool[i];
+      p.inUse = false;
+      p.alive = false;
+      p.trailPointCount = 0;
+      p.trailMesh.visible = false;
+      p.tracerHead.visible = false;
+      p.trailGeo.setDrawRange(0, 0);
     }
+    this.activeCount = 0;
   }
 
   dispose(): void {
-    this.reset();
+    for (let i = 0; i < this.pool.length; i++) {
+      const p = this.pool[i];
+      this.scene.remove(p.trailMesh);
+      this.scene.remove(p.tracerHead);
+      p.trailGeo.dispose();
+      p.trailMaterial.dispose();
+    }
+    this.pool.length = 0;
+    this.activeCount = 0;
     this.tracerGeo.dispose();
     this.tracerMat.dispose();
   }

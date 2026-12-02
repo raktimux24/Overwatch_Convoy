@@ -476,17 +476,13 @@ export class ConvoyManager {
       group.add(cPillar);
     }
 
-    // Glowing emerald-green roof IFF beacon
+    // Glowing emerald-green roof IFF beacon (bloom-ready emissive, no PointLight overhead)
     const beaconMesh = new THREE.Mesh(
       new THREE.CylinderGeometry(0.28, 0.34, 0.32, 10),
       emeraldBeaconMat
     );
     beaconMesh.position.set(-0.35, 2.24, 0.35);
     group.add(beaconMesh);
-
-    const beaconLight = new THREE.PointLight(0x34d399, 8, 18, 1.8);
-    beaconLight.position.set(-0.35, 2.7, 0.35);
-    group.add(beaconLight);
 
     // Front tubular brush bullbar
     const bullbar = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.42, 0.28), trimMat);
@@ -557,7 +553,6 @@ export class ConvoyManager {
       originalColors: [bodyMat.color.clone(), trimMat.color.clone()],
       headlights,
       beaconMeshes: [beaconMesh],
-      beaconLight,
       radarMast: mastGroup,
       damageFlashTimer: 0,
       smokeTimer: 0,
@@ -869,17 +864,13 @@ export class ConvoyManager {
     rearStripe.position.set(0, 1.98, -3.26);
     group.add(rearStripe);
 
-    // Amber roof IFF strobe on forward roof deck
+    // Amber roof IFF strobe on forward roof deck (bloom-ready emissive, no PointLight overhead)
     const strobeMesh = new THREE.Mesh(
       new THREE.CylinderGeometry(0.3, 0.36, 0.34, 10),
       amberBeaconMat
     );
     strobeMesh.position.set(0, 2.74, 1.45);
     group.add(strobeMesh);
-
-    const beaconLight = new THREE.PointLight(0xf5a623, 8, 18, 1.8);
-    beaconLight.position.set(0, 3.2, 1.45);
-    group.add(beaconLight);
 
     // Prominent 360° rotating twin-barrel autocannon turret
     const turretGroup = new THREE.Group();
@@ -955,7 +946,6 @@ export class ConvoyManager {
       originalColors: [bodyMat.color.clone(), darkMat.color.clone()],
       headlights,
       beaconMeshes: [strobeMesh],
-      beaconLight,
       turret: turretGroup,
       damageFlashTimer: 0,
       smokeTimer: 0,
@@ -1038,7 +1028,13 @@ export class ConvoyManager {
       1 - Math.exp(-4.0 * safeDt)
     );
 
-    const anyAlive = this.vehicles.some((v) => v.alive);
+    let anyAlive = false;
+    for (let i = 0; i < this.vehicles.length; i++) {
+      if (this.vehicles[i].alive) {
+        anyAlive = true;
+        break;
+      }
+    }
     if (anyAlive) {
       this.centerDist = Math.min(
         this.highway.missionDistance + 30,

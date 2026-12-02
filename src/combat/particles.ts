@@ -505,20 +505,18 @@ export class ParticleSystem {
 
     this.debrisPool = new InstancedDebrisPool(240);
 
-    // Pool of 2 dynamic explosion PointLights (always visible=true with intensity=0
-    // so toggling explosions NEVER changes NUM_POINT_LIGHTS and never triggers shader recompilation!)
-    for (let i = 0; i < 2; i++) {
-      const light = new THREE.PointLight(0xff8e36, 0, 80, 1.45);
-      light.visible = true;
-      this.scene.add(light);
-      this.flashLights.push({
-        light,
-        age: 0,
-        duration: 0.42,
-        peakIntensity: 55,
-        active: false,
-      });
-    }
+    // Single permanently-visible dynamic explosion PointLight (intensity=0 when idle)
+    // to cut per-pixel PBR light loop cost while keeping explosions illuminating the canyon
+    const light = new THREE.PointLight(0xff8e36, 0, 80, 1.45);
+    light.visible = true;
+    this.scene.add(light);
+    this.flashLights.push({
+      light,
+      age: 0,
+      duration: 0.42,
+      peakIntensity: 55,
+      active: false,
+    });
 
     this.scene.add(this.smokePool.mesh);
     this.scene.add(this.glowPool.mesh);

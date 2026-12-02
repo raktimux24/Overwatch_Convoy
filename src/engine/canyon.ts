@@ -179,12 +179,14 @@ export class CanyonPool {
   private readonly chunks: CanyonChunk[] = [];
   private readonly cachedTerrainMeshes: THREE.Object3D[] = [];
   private readonly tunnelGroup: THREE.Group;
-  private readonly gantryLights: [THREE.PointLight, THREE.PointLight];
+  private readonly gantryLight: THREE.PointLight;
+  private readonly staleChunksScratch: CanyonChunk[] = [];
   private readonly dustPoints: THREE.Points;
   private readonly dustMat: THREE.PointsMaterial;
   private readonly dustOffsets: Float32Array;
   private currentScenario: ScenarioId = 'canyon_dusk';
   private lastConvoyDist = 0;
+  private frameCounter = 0;
   private elapsedTime = 0;
 
   // Shared PBR materials & instanced geometries
@@ -362,13 +364,12 @@ export class CanyonPool {
       this.scene.add(chunk.group);
     }
 
-    // 2 pooled non-shadow-casting PointLights repositioned to the 2 nearest active gantries (60+ FPS)
-    const gl0 = new THREE.PointLight(0xffd296, 0, 56, 1.45);
-    gl0.castShadow = false;
-    const gl1 = new THREE.PointLight(0xffd296, 0, 56, 1.45);
-    gl1.castShadow = false;
-    this.gantryLights = [gl0, gl1];
-    this.scene.add(gl0, gl1);
+    // Single pooled non-shadow-casting PointLight repositioned to the closest active gantry (60+ FPS)
+    const gl = new THREE.PointLight(0xffd296, 0, 56, 1.45);
+    gl.castShadow = false;
+    gl.visible = true;
+    this.gantryLight = gl;
+    this.scene.add(gl);
 
     // Subtle golden-hour atmospheric dust motes drifting across the canyon
     const dustPositions = new Float32Array(DUST_MOTE_COUNT * 3);
@@ -598,28 +599,28 @@ export class CanyonPool {
     group.add(rightWallMesh);
 
     const boulders = new THREE.InstancedMesh(this.boulderGeo, this.boulderMat, BOULDERS_PER_CHUNK);
-    boulders.castShadow = true;
+    boulders.castShadow = false;
     boulders.receiveShadow = true;
     boulders.frustumCulled = false;
     freezeStatic(boulders);
     group.add(boulders);
 
     const spires = new THREE.InstancedMesh(this.spireGeo, this.spireMat, SPIRES_PER_CHUNK);
-    spires.castShadow = true;
+    spires.castShadow = false;
     spires.receiveShadow = true;
     spires.frustumCulled = false;
     freezeStatic(spires);
     group.add(spires);
 
     const barriers = new THREE.InstancedMesh(this.barrierGeo, this.barrierMat, BARRIERS_PER_CHUNK);
-    barriers.castShadow = true;
+    barriers.castShadow = false;
     barriers.receiveShadow = true;
     barriers.frustumCulled = false;
     freezeStatic(barriers);
     group.add(barriers);
 
     const guardPosts = new THREE.InstancedMesh(this.postGeo, this.steelMat, GUARDRAIL_POSTS_PER_CHUNK);
-    guardPosts.castShadow = true;
+    guardPosts.castShadow = false;
     guardPosts.frustumCulled = false;
     freezeStatic(guardPosts);
     group.add(guardPosts);
@@ -630,7 +631,7 @@ export class CanyonPool {
     group.add(solarMarkers);
 
     const mileposts = new THREE.InstancedMesh(this.milepostGeo, this.milepostMat, MILEPOSTS_PER_CHUNK);
-    mileposts.castShadow = true;
+    mileposts.castShadow = false;
     mileposts.frustumCulled = false;
     freezeStatic(mileposts);
     group.add(mileposts);
@@ -652,7 +653,7 @@ export class CanyonPool {
       this.obsidianMat,
       DRAGONS_TEETH_PER_CHUNK
     );
-    dragonsTeeth.castShadow = true;
+    dragonsTeeth.castShadow = false;
     dragonsTeeth.receiveShadow = true;
     dragonsTeeth.frustumCulled = false;
     dragonsTeeth.visible = false;
@@ -660,7 +661,7 @@ export class CanyonPool {
     group.add(dragonsTeeth);
 
     const scrub = new THREE.InstancedMesh(this.scrubGeo, this.scrubMat, SCRUB_PER_CHUNK);
-    scrub.castShadow = true;
+    scrub.castShadow = false;
     scrub.receiveShadow = true;
     scrub.frustumCulled = false;
     freezeStatic(scrub);
@@ -868,68 +869,75 @@ export class CanyonPool {
     const active =
       this.currentScenario === 'night_corridor' || this.currentScenario === 'volcanic_caldera';
     if (!active) {
-      this.gantryLights[0].intensity = 0;
-      this.gantryLights[1].intensity = 0;
+      this.gantryLight.intensity = 0;
       return;
     }
 
     const colorHex = this.currentScenario === 'volcanic_caldera' ? 0xffae5c : 0xd8ecff;
     const baseIntensity = this.currentScenario === 'volcanic_caldera' ? 54 : 50;
 
-    // Pick the 2 visible gantries closest to the convoy
-    const candidates: { distSq: number; pos: THREE.Vector3 }[] = [];
+    // Zero-allocation scan for the single closest visible illuminated gantry
     this.highway.getPointAt(convoyDist, this._p);
-    for (const chunk of this.chunks) {
+    let bestDistSq = Infinity;
+    let bestChunk: CanyonChunk | null = null;
+    for (let i = 0; i < this.chunks.length; i++) {
+      const chunk = this.chunks[i];
       if (!chunk.gantry.visible || !chunk.gantryFloodlights.visible) continue;
       const dSq = chunk.gantry.position.distanceToSquared(this._p);
-      candidates.push({ distSq: dSq, pos: chunk.gantry.position });
-    }
-    candidates.sort((a, b) => a.distSq - b.distSq);
-
-    for (let i = 0; i < 2; i++) {
-      const light = this.gantryLights[i];
-      const cand = candidates[i];
-      if (cand) {
-        light.color.setHex(colorHex);
-        light.intensity = baseIntensity;
-        light.position.set(cand.pos.x, cand.pos.y + 8.2, cand.pos.z);
-      } else {
-        light.intensity = 0;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestChunk = chunk;
       }
+    }
+
+    if (bestChunk) {
+      this.gantryLight.color.setHex(colorHex);
+      this.gantryLight.intensity = baseIntensity;
+      this.gantryLight.position.set(
+        bestChunk.gantry.position.x,
+        bestChunk.gantry.position.y + 8.2,
+        bestChunk.gantry.position.z
+      );
+    } else {
+      this.gantryLight.intensity = 0;
     }
   }
 
   public update(convoyDist: number, dt = 0.016): void {
     this.lastConvoyDist = convoyDist;
     this.elapsedTime += dt;
+    this.frameCounter++;
     this.highway.updateBeacons(this.elapsedTime);
     this.gantryBeaconMat.emissiveIntensity = 2.4 + 1.4 * Math.sin(this.elapsedTime * 3.8);
     if (this.currentScenario === 'volcanic_caldera') {
       this.lavaMat.emissiveIntensity = 0.9 + 0.15 * Math.sin(this.elapsedTime * 2.6);
     }
-    this.updateDustMotes(convoyDist);
+    if ((this.frameCounter & 1) === 0) {
+      this.updateDustMotes(convoyDist);
+    }
     this.updatePooledGantryLights(convoyDist);
 
     const desiredFirst = Math.floor(convoyDist / CHUNK_LENGTH) - 1;
     const desiredLast = desiredFirst + CHUNK_COUNT - 1;
 
-    const existing = new Set<number>();
-    const staleChunks: CanyonChunk[] = [];
-
-    for (const chunk of this.chunks) {
+    // Zero-allocation chunk recycle check using scratch array & bitmask
+    this.staleChunksScratch.length = 0;
+    let presentMask = 0;
+    for (let i = 0; i < this.chunks.length; i++) {
+      const chunk = this.chunks[i];
       if (chunk.chunkIndex >= desiredFirst && chunk.chunkIndex <= desiredLast) {
-        existing.add(chunk.chunkIndex);
+        presentMask |= 1 << (chunk.chunkIndex - desiredFirst);
       } else {
-        staleChunks.push(chunk);
+        this.staleChunksScratch.push(chunk);
       }
     }
 
-    if (staleChunks.length === 0) return;
+    if (this.staleChunksScratch.length === 0) return;
 
     let staleCursor = 0;
-    for (let idx = desiredFirst; idx <= desiredLast; idx++) {
-      if (!existing.has(idx) && staleCursor < staleChunks.length) {
-        this.populateChunk(staleChunks[staleCursor++], idx);
+    for (let offset = 0; offset < CHUNK_COUNT; offset++) {
+      if ((presentMask & (1 << offset)) === 0 && staleCursor < this.staleChunksScratch.length) {
+        this.populateChunk(this.staleChunksScratch[staleCursor++], desiredFirst + offset);
       }
     }
   }
@@ -1471,7 +1479,7 @@ export class CanyonPool {
       chunk.rightWallMesh.geometry.dispose();
       this.scene.remove(chunk.group);
     }
-    this.scene.remove(this.gantryLights[0], this.gantryLights[1]);
+    this.scene.remove(this.gantryLight);
     this.scene.remove(this.dustPoints);
     this.dustPoints.geometry.dispose();
     (this.dustPoints.material as THREE.Material).dispose();

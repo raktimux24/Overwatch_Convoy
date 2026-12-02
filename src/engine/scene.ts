@@ -383,7 +383,8 @@ function createBiomeSkyDome(spec: BiomeLightingSpec): {
 export function createGameScene(container: HTMLElement): GameSceneHandle {
   const width = container.clientWidth || window.innerWidth;
   const height = container.clientHeight || window.innerHeight;
-  let maxDpr = 1.25;
+  const getMaxDpr = (w: number): number => (w >= 1280 ? 1.0 : 1.25);
+  let maxDpr = getMaxDpr(width);
   const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
 
   const renderer = new THREE.WebGLRenderer({
@@ -393,7 +394,8 @@ export function createGameScene(container: HTMLElement): GameSceneHandle {
   renderer.setPixelRatio(dpr);
   renderer.setSize(width, height);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.autoUpdate = true;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = BIOME_SPECS.canyon_dusk.exposure;
@@ -453,14 +455,22 @@ export function createGameScene(container: HTMLElement): GameSceneHandle {
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  const composer = new EffectComposer(renderer);
+  const composerRT = new THREE.WebGLRenderTarget(
+    Math.max(1, Math.floor(width * dpr)),
+    Math.max(1, Math.floor(height * dpr)),
+    {
+      type: THREE.HalfFloatType,
+      samples: 2,
+    }
+  );
+  const composer = new EffectComposer(renderer, composerRT);
   composer.setPixelRatio(dpr);
   composer.setSize(width, height);
 
   const placeholderCam = new THREE.PerspectiveCamera(60, width / Math.max(1, height), 0.1, 2800);
   const renderPass = new RenderPass(scene, placeholderCam);
   const bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5))),
+    new THREE.Vector2(Math.max(1, Math.floor(width * 0.35)), Math.max(1, Math.floor(height * 0.35))),
     initialSpec.bloomStrength,
     0.35,
     initialSpec.bloomThreshold
@@ -472,6 +482,7 @@ export function createGameScene(container: HTMLElement): GameSceneHandle {
   composer.addPass(outputPass);
 
   let skyClock = 0;
+  let frameCounter = 0;
   let needsCompile = true;
 
   const setScenario = (scenario: ScenarioId): void => {
@@ -512,6 +523,7 @@ export function createGameScene(container: HTMLElement): GameSceneHandle {
       envCache.set(scenario, envRT);
     }
     scene.environment = envRT.texture;
+    renderer.shadowMap.needsUpdate = true;
     needsCompile = true;
   };
 
@@ -522,7 +534,11 @@ export function createGameScene(container: HTMLElement): GameSceneHandle {
     if (needsCompile) {
       needsCompile = false;
       renderer.compile(scene, camera);
+      renderer.shadowMap.needsUpdate = true;
+    } else if ((frameCounter & 1) === 0) {
+      renderer.shadowMap.needsUpdate = true;
     }
+    frameCounter++;
     skyClock += 0.016;
     skyUniforms.uTime.value = skyClock;
     renderPass.camera = camera;
@@ -539,19 +555,21 @@ export function createGameScene(container: HTMLElement): GameSceneHandle {
   const resize = (w?: number, h?: number): void => {
     const nextW = w ?? (container.clientWidth || window.innerWidth);
     const nextH = h ?? (container.clientHeight || window.innerHeight);
+    maxDpr = getMaxDpr(nextW);
     const nextDpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     renderer.setPixelRatio(nextDpr);
     renderer.setSize(nextW, nextH);
     composer.setPixelRatio(nextDpr);
     composer.setSize(nextW, nextH);
     bloomPass.resolution.set(
-      Math.max(1, Math.floor(nextW * 0.5)),
-      Math.max(1, Math.floor(nextH * 0.5))
+      Math.max(1, Math.floor(nextW * 0.35)),
+      Math.max(1, Math.floor(nextH * 0.35))
     );
   };
 
   const dispose = (): void => {
     composer.dispose();
+    composerRT.dispose();
     for (const rt of envCache.values()) {
       rt.dispose();
     }

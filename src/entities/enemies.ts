@@ -71,9 +71,19 @@ export interface EnemyEventCallbacks {
   onEnemyFire?: (position: THREE.Vector3) => void;
 }
 
+type MeshPoolKey =
+  | 'technical'
+  | 'interceptor'
+  | 'roadblock'
+  | 'chicane'
+  | 'spotter'
+  | 'soldier'
+  | 'atgm';
+
 interface EnemyEntity {
   id: string;
   type: EnemyType;
+  poolKey: MeshPoolKey;
   alive: boolean;
   hp: number;
   maxHp: number;
@@ -148,6 +158,7 @@ export class EnemyManager {
 
   private enemies: EnemyEntity[] = [];
   private rockets: ActiveRocket[] = [];
+  private readonly meshPool = new Map<MeshPoolKey, VehicleMeshHandle[]>();
   private nextId = 1;
   private thermalActive = false;
   private scenario: ScenarioConfig = SCENARIOS.canyon_dusk;
@@ -206,7 +217,74 @@ export class EnemyManager {
       colorWrite: false,
     });
 
+    this.prewarmMeshPool();
     this.spawnAllRoadblocks();
+  }
+
+  private createMeshForKey(key: MeshPoolKey, id: string): VehicleMeshHandle {
+    switch (key) {
+      case 'technical':
+        return createDuneTechnicalMesh(id);
+      case 'interceptor':
+        return createInterceptorMesh(id);
+      case 'roadblock':
+        return createRoadblockRigMesh(id);
+      case 'chicane':
+        return createBarricadeChicaneMesh(id);
+      case 'spotter':
+        return createRpgSpotterMesh(id);
+      case 'soldier':
+        return createRoadsideSoldierMesh(id);
+      case 'atgm':
+        return createMissileLauncherMesh(id);
+    }
+  }
+
+  private prewarmMeshPool(): void {
+    const counts: Array<[MeshPoolKey, number]> = [
+      ['technical', 4],
+      ['interceptor', 3],
+      ['spotter', 4],
+      ['soldier', 8],
+      ['atgm', 2],
+    ];
+    for (const [key, count] of counts) {
+      const bucket: VehicleMeshHandle[] = [];
+      for (let i = 0; i < count; i++) {
+        const handle = this.createMeshForKey(key, `pool_${key}_${i}`);
+        handle.group.visible = false;
+        this.scene.add(handle.group);
+        bucket.push(handle);
+      }
+      this.meshPool.set(key, bucket);
+    }
+  }
+
+  private acquireMeshHandle(key: MeshPoolKey, entityId: string): VehicleMeshHandle {
+    const bucket = this.meshPool.get(key);
+    let handle = bucket?.pop();
+    if (handle) {
+      handle.resetForPool(entityId);
+      handle.group.visible = true;
+    } else {
+      handle = this.createMeshForKey(key, entityId);
+      this.scene.add(handle.group);
+    }
+    handle.setThermalHighlight(this.thermalActive);
+    return handle;
+  }
+
+  private releaseMeshHandle(key: MeshPoolKey, handle: VehicleMeshHandle): void {
+    handle.group.visible = false;
+    if (handle.laserBeam) {
+      handle.laserBeam.visible = false;
+    }
+    let bucket = this.meshPool.get(key);
+    if (!bucket) {
+      bucket = [];
+      this.meshPool.set(key, bucket);
+    }
+    bucket.push(handle);
   }
 
   setScenario(scenario: ScenarioConfig): void {
@@ -247,19 +325,19 @@ export class EnemyManager {
   private spawnRoadblockRig(dist: number, chicane = false): void {
     this.totalVehiclesSpawned++;
     const id = `enemy_roadblock_${this.nextId++}`;
-    const handle = chicane ? createBarricadeChicaneMesh(id) : createRoadblockRigMesh(id);
+    const poolKey: MeshPoolKey = chicane ? 'chicane' : 'roadblock';
+    const handle = this.acquireMeshHandle(poolKey, id);
     const pos = this.highway.getPointAt(dist).clone();
     const tangent = this.highway.getTangentAt(dist);
     const yaw = Math.atan2(tangent.x, tangent.z);
 
     handle.group.position.copy(pos);
     handle.group.rotation.y = yaw;
-    handle.setThermalHighlight(this.thermalActive);
-    this.scene.add(handle.group);
 
     this.enemies.push({
       id,
       type: 'roadblock',
+      poolKey,
       alive: true,
       hp: chicane ? 220 : 200,
       maxHp: chicane ? 220 : 200,
@@ -310,16 +388,15 @@ export class EnemyManager {
       const laneOffset = side * (halfRoad + 1.85);
       const id = `enemy_soldier_${this.nextId++}`;
       this.totalSpottersSpawned++;
-      const handle = createRoadsideSoldierMesh(id);
+      const handle = this.acquireMeshHandle('soldier', id);
       const pos = this.computeHighwayPosition(dist, laneOffset);
 
       handle.group.position.copy(pos);
-      handle.setThermalHighlight(this.thermalActive);
-      this.scene.add(handle.group);
 
       this.enemies.push({
         id,
         type: 'soldier',
+        poolKey: 'soldier',
         alive: true,
         hp: 40,
         maxHp: 40,
@@ -366,21 +443,20 @@ export class EnemyManager {
   spawnAtgmLauncher(convoyDist: number): void {
     this.totalSpottersSpawned++;
     const id = `enemy_atgm_${this.nextId++}`;
-    const handle = createMissileLauncherMesh(id);
+    const handle = this.acquireMeshHandle('atgm', id);
     const side: -1 | 1 = Math.random() > 0.5 ? 1 : -1;
     const maxDist = Math.max(220, this.scenario.distance - 100);
     const spawnDist = Math.min(maxDist, convoyDist + 130 + Math.random() * 55);
     const pos = this.highway.getCliffLedgePosition(spawnDist, side).clone();
 
     handle.group.position.copy(pos);
-    handle.setThermalHighlight(this.thermalActive);
-    this.scene.add(handle.group);
 
     const lockDuration = this.scenario.tier >= 4 ? 3.4 : 4.2;
 
     this.enemies.push({
       id,
       type: 'atgm',
+      poolKey: 'atgm',
       alive: true,
       hp: 45,
       maxHp: 45,
@@ -421,7 +497,7 @@ export class EnemyManager {
   spawnTechnical(convoyDist: number, laneOffset?: number): void {
     this.totalVehiclesSpawned++;
     const id = `enemy_tech_${this.nextId++}`;
-    const handle = createDuneTechnicalMesh(id);
+    const handle = this.acquireMeshHandle('technical', id);
     const halfRoad = this.highway.getRoadWidth() * 0.5;
     const lane = laneOffset ?? (Math.random() > 0.5 ? 1 : -1) * (1.5 + Math.random() * (halfRoad - 2.6));
     const startDist = Math.max(5, convoyDist - 95 - Math.random() * 25);
@@ -432,12 +508,11 @@ export class EnemyManager {
 
     handle.group.position.copy(pos);
     handle.group.rotation.y = yaw;
-    handle.setThermalHighlight(this.thermalActive);
-    this.scene.add(handle.group);
 
     this.enemies.push({
       id,
       type: 'technical',
+      poolKey: 'technical',
       alive: true,
       hp: 100,
       maxHp: 100,
@@ -478,7 +553,7 @@ export class EnemyManager {
   spawnInterceptor(convoyDist: number): void {
     this.totalVehiclesSpawned++;
     const id = `enemy_rammer_${this.nextId++}`;
-    const handle = createInterceptorMesh(id);
+    const handle = this.acquireMeshHandle('interceptor', id);
     const side: -1 | 1 = Math.random() > 0.5 ? 1 : -1;
     const halfRoad = this.highway.getRoadWidth() * 0.5;
     const lane = side * Math.max(2.8, halfRoad - 1.5);
@@ -490,12 +565,11 @@ export class EnemyManager {
 
     handle.group.position.copy(pos);
     handle.group.rotation.y = yaw;
-    handle.setThermalHighlight(this.thermalActive);
-    this.scene.add(handle.group);
 
     this.enemies.push({
       id,
       type: 'interceptor',
+      poolKey: 'interceptor',
       alive: true,
       hp: 180,
       maxHp: 180,
@@ -536,19 +610,18 @@ export class EnemyManager {
   spawnRpgSpotter(convoyDist: number, forcedSide?: -1 | 1): void {
     this.totalSpottersSpawned++;
     const id = `enemy_spotter_${this.nextId++}`;
-    const handle = createRpgSpotterMesh(id);
+    const handle = this.acquireMeshHandle('spotter', id);
     const side: -1 | 1 = forcedSide ?? (Math.random() > 0.5 ? 1 : -1);
     const maxDist = Math.max(200, this.scenario.distance - 80);
     const spawnDist = Math.min(maxDist, convoyDist + 105 + Math.random() * 65);
     const pos = this.highway.getCliffLedgePosition(spawnDist, side).clone();
 
     handle.group.position.copy(pos);
-    handle.setThermalHighlight(this.thermalActive);
-    this.scene.add(handle.group);
 
     this.enemies.push({
       id,
       type: 'spotter',
+      poolKey: 'spotter',
       alive: true,
       hp: 40,
       maxHp: 40,
@@ -933,8 +1006,8 @@ export class EnemyManager {
   }
 
   private removeEnemyVisual(enemy: EnemyEntity): void {
-    this.scene.remove(enemy.handle.group);
-    enemy.handle.dispose();
+    // Return mesh to pool instead of calling dispose() / scene.remove() mid-game
+    this.releaseMeshHandle(enemy.poolKey, enemy.handle);
   }
 
   /**
@@ -1924,10 +1997,18 @@ export class EnemyManager {
   dispose(): void {
     for (const e of this.enemies) {
       if (e.alive) {
-        this.removeEnemyVisual(e);
+        this.scene.remove(e.handle.group);
+        e.handle.dispose();
       }
     }
     this.enemies = [];
+    for (const bucket of this.meshPool.values()) {
+      for (const h of bucket) {
+        this.scene.remove(h.group);
+        h.dispose();
+      }
+    }
+    this.meshPool.clear();
     for (const r of this.rockets) {
       this.scene.remove(r.mesh);
     }

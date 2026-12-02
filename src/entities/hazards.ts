@@ -34,16 +34,19 @@ interface FuelDrumCluster {
 export const ROADBLOCK_DISTANCES: readonly number[] = [620, 1320, 2020, 2620];
 
 /**
- * Computes scenario-specific roadblock distances dynamically across `scenario.distance`,
- * with more fortified roadblocks in higher difficulty tiers.
+ * Computes scenario-specific roadblock & chicane distances dynamically across `scenario.distance`:
+ * - Tier 1 (canyon_dusk): 4 roadblocks
+ * - Tier 2 (arctic_ridge): 5 roadblocks
+ * - Tier 3 (night_corridor): 6 roadblock chokepoints
+ * - Tier 4 (volcanic_caldera): 8 fortified roadblock & chicane chokepoints
  */
 export function getRoadblockDistancesForScenario(scenario: ScenarioConfig): number[] {
   if (scenario.id === 'canyon_dusk') {
     return [620, 1320, 2020, 2620];
   }
-  const count = scenario.tier === 2 ? 5 : scenario.tier === 3 ? 5 : 6;
-  const start = 480;
-  const end = Math.max(start + 400, scenario.distance - 300);
+  const count = scenario.tier === 2 ? 5 : scenario.tier === 3 ? 6 : 8;
+  const start = scenario.tier >= 4 ? 380 : 440;
+  const end = Math.max(start + 400, scenario.distance - 240);
   const step = (end - start) / Math.max(1, count - 1);
   const out: number[] = [];
   for (let i = 0; i < count; i++) {

@@ -92,7 +92,7 @@ export const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
     enemySpeedBonus: 5.0,
     roadCurvature: 1.2,
     description:
-      'Pitch-indigo night ambush through dark basalt cliffs. Rely on FLIR thermal, tracers, and laser warnings.',
+      'Moonlit basalt ambush with floodlight gantries, 6 fortified roadblocks, roadside trooper squads, and car-eliminating ATGM missiles.',
   },
   volcanic_caldera: {
     id: 'volcanic_caldera',
@@ -108,7 +108,7 @@ export const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
     enemySpeedBonus: 7.5,
     roadCurvature: 1.45,
     description:
-      'Charred obsidian caldera choked with glowing embers, multi-rammer packs, triple RPG ambushes, and dense fuel depots.',
+      'Volcanic caldera gauntlet with 8 fortified chicanes, dense roadside ambush squads, relentless ATGM missiles, and chain-explosive fuel depots.',
   },
 };
 

@@ -1340,3 +1340,443 @@ export function createWreckMesh(kind: 'technical' | 'interceptor' | 'roadblock')
 
   return group;
 }
+
+/**
+ * Roadside Ambush Soldier behind a sandbag/concrete barricade with a bright
+ * glowing ground warning flare, armored vest, tactical rifle, and visor glint.
+ */
+export function createRoadsideSoldierMesh(entityId: string): VehicleMeshHandle {
+  const group = new THREE.Group();
+  const hitboxes: THREE.Mesh[] = [];
+  const weakRecords: WeakMatRecord[] = [];
+
+  const sandbagMat = new THREE.MeshStandardMaterial({
+    color: 0x7c6f5b,
+    roughness: 0.92,
+    metalness: 0.06,
+  });
+  const concreteMat = new THREE.MeshStandardMaterial({
+    color: 0x55585e,
+    roughness: 0.85,
+    metalness: 0.15,
+  });
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0x2b2928,
+    roughness: 0.65,
+    metalness: 0.35,
+    emissive: 0x3b1008,
+    emissiveIntensity: 0.35,
+  });
+  weakRecords.push({
+    mat: bodyMat,
+    baseEmissive: 0x3b1008,
+    baseIntensity: 0.35,
+    thermalColor: 0xffaa00,
+    thermalIntensity: 3.4,
+  });
+
+  const vestMat = new THREE.MeshStandardMaterial({
+    color: 0x8f3020,
+    roughness: 0.55,
+    metalness: 0.35,
+    emissive: 0x3a0c06,
+    emissiveIntensity: 0.3,
+  });
+  weakRecords.push({
+    mat: vestMat,
+    baseEmissive: 0x3a0c06,
+    baseIntensity: 0.3,
+    thermalColor: 0xffc000,
+    thermalIntensity: 3.4,
+  });
+
+  // Low concrete + sandbag cover barricade in front
+  const barrier = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.72, 0.45), concreteMat);
+  barrier.position.set(0, 0.36, 0.65);
+  group.add(barrier);
+
+  for (let i = -1; i <= 1; i++) {
+    const bag = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.28, 0.36), sandbagMat);
+    bag.position.set(i * 0.58, 0.86, 0.65);
+    group.add(bag);
+  }
+
+  // Bright roadside warning flare next to barricade for high visibility
+  const flareGlow = new THREE.Mesh(
+    new THREE.SphereGeometry(0.22, 8, 8),
+    new THREE.MeshBasicMaterial({ color: 0xff5a1f, toneMapped: false })
+  );
+  flareGlow.position.set(-0.92, 0.2, 0.95);
+  group.add(flareGlow);
+
+  // Armored trooper torso & helmet rising above cover
+  const torso = tagHitbox(
+    new THREE.Mesh(new THREE.BoxGeometry(0.88, 1.08, 0.62), bodyMat),
+    entityId,
+    'spotter'
+  );
+  torso.position.set(0, 1.32, 0);
+  group.add(torso);
+  hitboxes.push(torso);
+
+  const vest = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.78, 0.68), vestMat);
+  vest.position.set(0, 1.36, 0.02);
+  group.add(vest);
+
+  const head = tagHitbox(
+    new THREE.Mesh(new THREE.SphereGeometry(0.36, 10, 10), bodyMat),
+    entityId,
+    'spotter'
+  );
+  head.position.set(0, 2.12, 0);
+  group.add(head);
+  hitboxes.push(head);
+
+  // High-contrast glowing tactical visor glint
+  const visor = new THREE.Mesh(
+    new THREE.BoxGeometry(0.42, 0.16, 0.16),
+    new THREE.MeshBasicMaterial({ color: 0xffb326, toneMapped: false })
+  );
+  visor.position.set(0, 2.14, 0.3);
+  group.add(visor);
+
+  // Assault rifle resting over sandbags
+  const rifleMat = new THREE.MeshStandardMaterial({
+    color: 0x222326,
+    roughness: 0.4,
+    metalness: 0.8,
+  });
+  const rifle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.18, 1.35), rifleMat);
+  rifle.position.set(0.36, 1.48, 0.58);
+  group.add(rifle);
+
+  const muzzlePoint = new THREE.Object3D();
+  muzzlePoint.position.set(0.36, 1.48, 1.32);
+  group.add(muzzlePoint);
+
+  // Generous invisible collider shell for crisp counter-sniping
+  addInvisibleCollider(
+    group,
+    new THREE.BoxGeometry(2.05, 2.55, 1.8),
+    [0, 1.4, 0.1],
+    entityId,
+    'spotter',
+    hitboxes
+  );
+
+  const setThermalHighlight = createThermalController(weakRecords);
+
+  return {
+    group,
+    hitboxes,
+    wheels: [],
+    muzzlePoint,
+    setThermalHighlight,
+    setGunnerNeutralized() {},
+    setTireBlown() {},
+    setBurningTint() {},
+    setHoodPopped() {},
+    setHitFlash() {},
+    dispose() {
+      disposeGroup(group);
+    },
+  };
+}
+
+/**
+ * Heavy ATGM Missile Launcher crew on an armored tripod with twin launch tubes,
+ * pulsing magenta-crimson hazard beacon, and thick volumetric dual laser lock beam.
+ */
+export function createMissileLauncherMesh(entityId: string): VehicleMeshHandle {
+  const group = new THREE.Group();
+  const hitboxes: THREE.Mesh[] = [];
+  const weakRecords: WeakMatRecord[] = [];
+
+  const metalMat = new THREE.MeshStandardMaterial({
+    color: 0x353942,
+    roughness: 0.42,
+    metalness: 0.78,
+  });
+  const tubeMat = new THREE.MeshStandardMaterial({
+    color: 0x4c543c,
+    roughness: 0.5,
+    metalness: 0.55,
+    emissive: 0x4a0828,
+    emissiveIntensity: 0.55,
+  });
+  weakRecords.push({
+    mat: tubeMat,
+    baseEmissive: 0x4a0828,
+    baseIntensity: 0.55,
+    thermalColor: 0xff7700,
+    thermalIntensity: 3.6,
+  });
+
+  const crewMat = new THREE.MeshStandardMaterial({
+    color: 0x362a28,
+    roughness: 0.7,
+    metalness: 0.25,
+    emissive: 0x52082a,
+    emissiveIntensity: 0.45,
+  });
+  weakRecords.push({
+    mat: crewMat,
+    baseEmissive: 0x52082a,
+    baseIntensity: 0.45,
+    thermalColor: 0xffb300,
+    thermalIntensity: 3.6,
+  });
+
+  // Armored base pedestal + tripod legs
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.95, 0.55, 8), metalMat);
+  base.position.set(0, 0.28, 0);
+  group.add(base);
+
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, 1.5, 8), metalMat);
+  post.position.set(0, 1.15, 0);
+  group.add(post);
+
+  // Twin heavy ATGM launch tubes
+  for (const sx of [-0.34, 0.34]) {
+    const tube = tagHitbox(
+      new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 2.4, 10), tubeMat),
+      entityId,
+      'spotter'
+    );
+    tube.rotation.x = Math.PI / 2;
+    tube.position.set(sx, 2.05, 0.2);
+    group.add(tube);
+    hitboxes.push(tube);
+  }
+
+  // Sighting optics box + bright magenta-crimson hazard beacon
+  const opticBox = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.48, 0.8), metalMat);
+  opticBox.position.set(0, 2.48, 0.15);
+  group.add(opticBox);
+
+  const beacon = new THREE.Mesh(
+    new THREE.SphereGeometry(0.32, 10, 10),
+    new THREE.MeshBasicMaterial({ color: 0xff1478, toneMapped: false })
+  );
+  beacon.position.set(0, 2.95, 0.15);
+  group.add(beacon);
+
+  // Kneeling ATGM operator beside launcher
+  const operator = tagHitbox(
+    new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.45, 0.72), crewMat),
+    entityId,
+    'spotter'
+  );
+  operator.position.set(-0.92, 1.15, -0.35);
+  group.add(operator);
+  hitboxes.push(operator);
+
+  const opHead = tagHitbox(
+    new THREE.Mesh(new THREE.SphereGeometry(0.36, 10, 10), crewMat),
+    entityId,
+    'spotter'
+  );
+  opHead.position.set(-0.92, 2.1, -0.35);
+  group.add(opHead);
+  hitboxes.push(opHead);
+
+  // Generous invisible collider shell for reliable counter-sniping
+  addInvisibleCollider(
+    group,
+    new THREE.BoxGeometry(2.8, 3.1, 2.6),
+    [-0.15, 1.65, 0.1],
+    entityId,
+    'spotter',
+    hitboxes
+  );
+
+  const muzzlePoint = new THREE.Object3D();
+  muzzlePoint.position.set(0, 2.08, 1.5);
+  group.add(muzzlePoint);
+
+  // Thick pulsing bright magenta-crimson dual laser lock beam (unit length 1 along +Z)
+  const laserGeo = new THREE.CylinderGeometry(0.11, 0.11, 1, 8);
+  laserGeo.rotateX(Math.PI / 2);
+  laserGeo.translate(0, 0, 0.5);
+  const laserMat = new THREE.MeshBasicMaterial({
+    color: 0xff1478,
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const laserBeam = new THREE.Mesh(laserGeo, laserMat);
+  laserBeam.position.copy(muzzlePoint.position);
+  laserBeam.visible = false;
+
+  // Secondary inner core beam for dual-laser look
+  const innerGeo = new THREE.CylinderGeometry(0.045, 0.045, 1, 6);
+  innerGeo.rotateX(Math.PI / 2);
+  innerGeo.translate(0, 0, 0.5);
+  const innerBeam = new THREE.Mesh(
+    innerGeo,
+    new THREE.MeshBasicMaterial({
+      color: 0xffb3e6,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    })
+  );
+  laserBeam.add(innerBeam);
+
+  // Bright target lock flare at beam tip (z = 1)
+  const targetDot = new THREE.Mesh(
+    new THREE.SphereGeometry(0.42, 10, 10),
+    new THREE.MeshBasicMaterial({ color: 0xff1e82, toneMapped: false })
+  );
+  targetDot.position.set(0, 0, 1.0);
+  targetDot.scale.set(1.0, 1.0, 0.015);
+  laserBeam.add(targetDot);
+
+  group.add(laserBeam);
+
+  const setThermalHighlight = createThermalController(weakRecords);
+
+  return {
+    group,
+    hitboxes,
+    wheels: [],
+    muzzlePoint,
+    laserBeam,
+    setThermalHighlight,
+    setGunnerNeutralized() {},
+    setTireBlown() {},
+    setBurningTint() {},
+    setHoodPopped() {},
+    setHitFlash() {},
+    dispose() {
+      disposeGroup(group);
+    },
+  };
+}
+
+/**
+ * Fortified Concrete & Steel Barricade Chicane with chevron hazard stripes,
+ * spiked steel dragon's-teeth, glowing amber warning beacons, and central generator weak-point (`engine`).
+ */
+export function createBarricadeChicaneMesh(entityId: string): VehicleMeshHandle {
+  const group = new THREE.Group();
+  const hitboxes: THREE.Mesh[] = [];
+  const weakRecords: WeakMatRecord[] = [];
+
+  addContactShadow(group, 11.4, 4.4);
+
+  const concreteMat = new THREE.MeshStandardMaterial({
+    color: 0x62656b,
+    roughness: 0.85,
+    metalness: 0.18,
+  });
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: 0x2a2d33,
+    roughness: 0.45,
+    metalness: 0.8,
+  });
+  const hazardTex = getHazardStripeTexture();
+  const hazardMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: hazardTex ?? undefined,
+    roughness: 0.52,
+    metalness: 0.25,
+  });
+  if (!hazardTex) hazardMat.color.setHex(0xe09b14);
+
+  const genMat = new THREE.MeshStandardMaterial({
+    color: 0xb83a1d,
+    roughness: 0.45,
+    metalness: 0.55,
+    emissive: 0x5c1800,
+    emissiveIntensity: 0.65,
+  });
+  weakRecords.push({
+    mat: genMat,
+    baseEmissive: 0x5c1800,
+    baseIntensity: 0.65,
+    thermalColor: 0xff7700,
+    thermalIntensity: 3.5,
+  });
+
+  // Left & right staggered heavy Jersey-barrier blocks
+  for (const [bx, bz] of [
+    [-3.1, -0.55],
+    [3.1, 0.55],
+  ]) {
+    const block = tagHitbox(
+      new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.55, 1.45), concreteMat),
+      entityId,
+      'chassis'
+    );
+    block.position.set(bx, 0.78, bz);
+    group.add(block);
+    hitboxes.push(block);
+
+    const stripePlate = new THREE.Mesh(new THREE.BoxGeometry(4.1, 0.82, 1.52), hazardMat);
+    stripePlate.position.set(bx, 1.65, bz);
+    group.add(stripePlate);
+
+    // Steel hedgehog spikes
+    for (const sx of [-1.4, 0, 1.4]) {
+      const spike = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.45, 0.18), steelMat);
+      spike.position.set(bx + sx, 1.45, bz - 0.85);
+      spike.rotation.x = 0.48;
+      group.add(spike);
+    }
+  }
+
+  // Central explosive power-pack / mine detonator weak-point (`engine`)
+  const generator = tagHitbox(
+    new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.45, 1.75), genMat),
+    entityId,
+    'engine'
+  );
+  generator.position.set(0, 0.85, 0);
+  group.add(generator);
+  hitboxes.push(generator);
+
+  addInvisibleCollider(
+    group,
+    new THREE.BoxGeometry(2.8, 2.05, 2.4),
+    [0, 1.0, 0],
+    entityId,
+    'engine',
+    hitboxes
+  );
+
+  // Twin bright bloom-ready amber beacons
+  const beaconMat = new THREE.MeshBasicMaterial({ color: 0xffb822, toneMapped: false });
+  for (const bx of [-3.1, 3.1]) {
+    const light = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.45, 10), beaconMat);
+    light.position.set(bx, 2.3, bx < 0 ? -0.55 : 0.55);
+    group.add(light);
+  }
+
+  const setThermalHighlight = createThermalController(weakRecords);
+
+  return {
+    group,
+    hitboxes,
+    wheels: [],
+    setThermalHighlight,
+    setGunnerNeutralized() {},
+    setTireBlown() {},
+    setBurningTint(burning: boolean) {
+      genMat.emissive.setHex(burning ? 0xff4500 : 0x5c1800);
+      genMat.emissiveIntensity = burning ? 3.5 : 0.65;
+    },
+    setHoodPopped() {},
+    setHitFlash(intensity: number) {
+      concreteMat.emissive.setHex(intensity > 0.01 ? 0xffb866 : 0x000000);
+      concreteMat.emissiveIntensity = intensity * 1.2;
+    },
+    dispose() {
+      disposeGroup(group);
+    },
+  };
+}

@@ -56,6 +56,7 @@ export class HUDController {
   private readonly veteranBadgeEl: HTMLSpanElement;
   private readonly fpsReadoutEl: HTMLDivElement;
   private readonly threatBannerEl: HTMLDivElement;
+  private readonly missileBannerEl: HTMLDivElement;
 
   // Bottom right
   private readonly ammoTitleEl: HTMLSpanElement;
@@ -238,11 +239,16 @@ export class HUDController {
     topRight.append(scoreLabel, this.scoreValueEl, comboRow, this.fpsReadoutEl);
     this.layer.appendChild(topRight);
 
-    // Threat lock banner
+    // Threat lock banners (RPG + high-priority ATGM missile)
     this.threatBannerEl = document.createElement('div');
     this.threatBannerEl.className = 'ow-threat-banner';
     this.threatBannerEl.textContent = '▲ RPG LASER LOCK DETECTED';
     this.layer.appendChild(this.threatBannerEl);
+
+    this.missileBannerEl = document.createElement('div');
+    this.missileBannerEl.className = 'ow-missile-alert-banner';
+    this.missileBannerEl.textContent = '⚠ INCOMING ATGM MISSILE — COUNTER-SNIPE OR SHOOT MISSILE!';
+    this.layer.appendChild(this.missileBannerEl);
 
     // ------------------------------------------------------------------
     // BOTTOM RIGHT: Magazine Ammo Counter & Thermal Pulse Cooldown
@@ -668,6 +674,7 @@ export class HUDController {
 
     // Threat Directional Chevrons
     let hasRpgLock = false;
+    let hasMissileLock = false;
     const radiusPx = Math.min(window.innerWidth, window.innerHeight) * 0.28;
     const threatCount = Math.min(state.threats.length, MAX_THREAT_CHEVRONS);
 
@@ -677,6 +684,8 @@ export class HUDController {
         const t = state.threats[i];
         if (t.type === 'rpg') {
           hasRpgLock = true;
+        } else if (t.type === 'missile') {
+          hasMissileLock = true;
         }
         const x = Math.sin(t.angleRad) * radiusPx;
         const y = -Math.cos(t.angleRad) * radiusPx;
@@ -684,7 +693,8 @@ export class HUDController {
         chev.style.display = 'flex';
         chev.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) rotate(${deg.toFixed(1)}deg)`;
         chev.style.opacity = String(Math.max(0.45, Math.min(1, 0.45 + t.urgency * 0.55)));
-        chev.classList.toggle('is-rammer', t.type !== 'rpg');
+        chev.classList.toggle('is-missile', t.type === 'missile');
+        chev.classList.toggle('is-rammer', t.type !== 'rpg' && t.type !== 'missile');
       } else {
         if (chev.style.display !== 'none') {
           chev.style.display = 'none';
@@ -692,7 +702,8 @@ export class HUDController {
       }
     }
 
-    this.threatBannerEl.classList.toggle('is-active', hasRpgLock);
+    this.threatBannerEl.classList.toggle('is-active', hasRpgLock && !hasMissileLock);
+    this.missileBannerEl.classList.toggle('is-active', hasMissileLock);
   }
 
   public triggerHitMarker(evt: HitMarkerEvent): void {
@@ -767,6 +778,7 @@ export class HUDController {
     this.hitmarkerEl.classList.remove('is-flash-chassis', 'is-flash-weakpoint', 'is-flash-kill');
     this.killEdgeFlashEl.classList.remove('is-flashing');
     this.threatBannerEl.classList.remove('is-active');
+    this.missileBannerEl.classList.remove('is-active');
     this.thermalOverlay.classList.remove('is-active');
     this.dilationOverlay.classList.remove('is-active');
     for (const chev of this.threatChevrons) {

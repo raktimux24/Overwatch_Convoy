@@ -57,6 +57,7 @@ export interface GameSettings {
   difficulty: DifficultyMode;
   scopeMode: ScopeToggleMode;
   masterVolume: number;
+  muted?: boolean;
   scenario: ScenarioId;
   rifle: RifleId;
 }
@@ -74,7 +75,7 @@ export interface ThreatIndicator {
   id: string;
   angleRad: number;
   urgency: number; // 0..1
-  type: 'rpg' | 'rammer' | 'roadblock';
+  type: 'rpg' | 'missile' | 'rammer' | 'roadblock';
 }
 
 export interface LeadPipScreenPos {

@@ -38,6 +38,9 @@ const ROMAN_TIER: Record<1 | 2 | 3 | 4, string> = {
   4: 'IV',
 };
 
+const SPEAKER_ON_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.8 5.5a9 9 0 0 1 0 13"/></svg>`;
+const SPEAKER_MUTED_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>`;
+
 export class MenuController {
   private readonly parent: HTMLElement;
   private readonly callbacks: MenuCallbacks;
@@ -54,6 +57,7 @@ export class MenuController {
   private readonly deployBtn: HTMLButtonElement;
 
   // Start screen controls
+  private readonly startMuteBtn: HTMLButtonElement;
   private readonly startSensSlider: HTMLInputElement;
   private readonly startSensVal: HTMLSpanElement;
   private readonly startVolSlider: HTMLInputElement;
@@ -66,6 +70,7 @@ export class MenuController {
   private readonly diffHintEl: HTMLDivElement;
 
   // Pause screen controls
+  private readonly pauseMuteBtn: HTMLButtonElement;
   private readonly pauseSensSlider: HTMLInputElement;
   private readonly pauseSensVal: HTMLSpanElement;
   private readonly pauseVolSlider: HTMLInputElement;
@@ -97,6 +102,7 @@ export class MenuController {
       scopeMode: initialSettings.scopeMode ?? 'toggle',
       scenario: initialSettings.scenario ?? 'canyon_dusk',
       rifle: initialSettings.rifle ?? 'm24_tactical',
+      muted: initialSettings.muted ?? false,
     };
 
     // ==================================================================
@@ -109,8 +115,13 @@ export class MenuController {
     const startCard = document.createElement('div');
     startCard.className = 'ow-menu-card';
     startCard.innerHTML = `
-      <div class="ow-menu-eyebrow">AERIAL SNIPER INTERDICTION // TACTICAL LOADOUT</div>
-      <h1 class="ow-menu-title">OVERWATCH: CONVOY</h1>
+      <div class="ow-menu-header-row">
+        <div>
+          <div class="ow-menu-eyebrow">AERIAL SNIPER INTERDICTION // TACTICAL LOADOUT</div>
+          <h1 class="ow-menu-title">OVERWATCH: CONVOY</h1>
+        </div>
+        <button type="button" class="ow-mute-btn" data-ref="start-mute-btn" aria-label="Toggle Audio Mute"></button>
+      </div>
       <p class="ow-menu-subtitle">
         Escort the 3-vehicle armored convoy through hostile terrain. Choose your operation environment and sniper rifle platform below.
       </p>
@@ -254,6 +265,11 @@ export class MenuController {
       this.rifleButtons.set(id, btn);
     }
 
+    this.startMuteBtn = startCard.querySelector('[data-ref="start-mute-btn"]') as HTMLButtonElement;
+    this.startMuteBtn.addEventListener('click', () => {
+      this.applySettings({ muted: !this.settings.muted });
+    });
+
     this.startSensSlider = startCard.querySelector('[data-ref="start-sens"]') as HTMLInputElement;
     this.startSensVal = startCard.querySelector('[data-ref="start-sens-val"]') as HTMLSpanElement;
     this.startVolSlider = startCard.querySelector('[data-ref="start-vol"]') as HTMLInputElement;
@@ -291,8 +307,13 @@ export class MenuController {
     const pauseCard = document.createElement('div');
     pauseCard.className = 'ow-menu-card is-compact';
     pauseCard.innerHTML = `
-      <div class="ow-menu-eyebrow">OVERWATCH SUSPENDED</div>
-      <h2 class="ow-menu-title">MISSION PAUSED</h2>
+      <div class="ow-menu-header-row">
+        <div>
+          <div class="ow-menu-eyebrow">OVERWATCH SUSPENDED</div>
+          <h2 class="ow-menu-title">MISSION PAUSED</h2>
+        </div>
+        <button type="button" class="ow-mute-btn" data-ref="pause-mute-btn" aria-label="Toggle Audio Mute"></button>
+      </div>
       <div class="ow-menu-section" style="margin-top: 16px;">
         <div class="ow-section-heading">LIVE ADJUSTMENTS</div>
 
@@ -332,6 +353,11 @@ export class MenuController {
     `;
     this.pauseBackdrop.appendChild(pauseCard);
     this.parent.appendChild(this.pauseBackdrop);
+
+    this.pauseMuteBtn = pauseCard.querySelector('[data-ref="pause-mute-btn"]') as HTMLButtonElement;
+    this.pauseMuteBtn.addEventListener('click', () => {
+      this.applySettings({ muted: !this.settings.muted });
+    });
 
     this.pauseSensSlider = pauseCard.querySelector('[data-ref="pause-sens"]') as HTMLInputElement;
     this.pauseSensVal = pauseCard.querySelector('[data-ref="pause-sens-val"]') as HTMLSpanElement;
@@ -468,6 +494,15 @@ export class MenuController {
     this.startVolVal.textContent = volPct;
     this.pauseVolSlider.value = String(this.settings.masterVolume);
     this.pauseVolVal.textContent = volPct;
+
+    const isMuted = Boolean(this.settings.muted);
+    const muteHtml = isMuted
+      ? `${SPEAKER_MUTED_SVG}<span>AUDIO: MUTED</span>`
+      : `${SPEAKER_ON_SVG}<span>AUDIO: ON</span>`;
+    this.startMuteBtn.classList.toggle('is-muted', isMuted);
+    this.startMuteBtn.innerHTML = muteHtml;
+    this.pauseMuteBtn.classList.toggle('is-muted', isMuted);
+    this.pauseMuteBtn.innerHTML = muteHtml;
 
     for (const [id, btn] of this.scenarioButtons) {
       btn.classList.toggle('is-selected', id === this.settings.scenario);

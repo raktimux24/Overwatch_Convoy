@@ -50,9 +50,11 @@ export class SoundEngine implements ISoundEngine {
   private readonly music = new MusicEngine();
   private scenario: ScenarioId = 'canyon_dusk';
   private masterVolume = 0.85;
+  private muted = false;
   private breathTimer = 0;
   private wasExhausted = false;
   private lastRpgBeepAt = 0;
+  private lastMissileBeepAt = 0;
   private lastEnemyFireAt = 0;
 
   public init(): void {
@@ -75,7 +77,7 @@ export class SoundEngine implements ISoundEngine {
         this.compressor.release.value = 0.12;
 
         this.masterGain = this.ctx.createGain();
-        this.masterGain.gain.value = this.masterVolume;
+        this.masterGain.gain.value = this.muted ? 0 : this.masterVolume;
 
         // Hot SFX Bus (direct punch into master compressor)
         this.sfxBus = this.ctx.createGain();
@@ -363,9 +365,29 @@ export class SoundEngine implements ISoundEngine {
 
   public setMasterVolume(volume: number): void {
     this.masterVolume = Math.max(0, Math.min(1, volume));
-    if (this.masterGain && this.ctx) {
+    if (this.masterGain && this.ctx && !this.muted) {
       this.masterGain.gain.setTargetAtTime(this.masterVolume, this.ctx.currentTime, 0.02);
     }
+  }
+
+  public setMuted(muted: boolean): void {
+    this.muted = muted;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(
+        this.muted ? 0 : this.masterVolume,
+        this.ctx.currentTime,
+        0.015
+      );
+    }
+  }
+
+  public isMuted(): boolean {
+    return this.muted;
+  }
+
+  public toggleMute(): boolean {
+    this.setMuted(!this.muted);
+    return this.muted;
   }
 
   // ------------------------------------------------------------------
@@ -661,6 +683,22 @@ export class SoundEngine implements ISoundEngine {
     const baseFreq = 1280 + u * 260;
     this.createTone(ctx, 'square', now, 0.075, baseFreq, baseFreq, 0.18);
     this.createTone(ctx, 'square', now + 0.11, 0.085, baseFreq * 1.18, baseFreq * 1.18, 0.2);
+  }
+
+  public playMissileLockWarning(urgency = 0.9): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    if (now - this.lastMissileBeepAt < 0.36) return;
+    this.lastMissileBeepAt = now;
+
+    const u = Math.max(0, Math.min(1, urgency));
+    const f1 = 1520 + u * 320;
+    const f2 = f1 * 1.28;
+    // Urgent high-priority triple warble alert for incoming ATGM missile
+    this.createTone(ctx, 'sawtooth', now, 0.065, f1, f2, 0.2);
+    this.createTone(ctx, 'sawtooth', now + 0.085, 0.065, f2, f1, 0.22);
+    this.createTone(ctx, 'sawtooth', now + 0.17, 0.08, f1, f2 * 1.08, 0.24);
   }
 
   public playThermalPulse(): void {

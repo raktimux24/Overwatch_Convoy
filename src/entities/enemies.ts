@@ -8,6 +8,7 @@ import {
   SCORE_WEAKPOINT_BONUS,
 } from '../config';
 import type {
+  ConvoyVehicleStatus,
   HitMarkerEvent,
   HitZone,
   LeadPipScreenPos,
@@ -22,9 +23,12 @@ import {
   type HighwaySplineLike,
 } from './hazards';
 import {
+  createBarricadeChicaneMesh,
   createDuneTechnicalMesh,
   createInterceptorMesh,
+  createMissileLauncherMesh,
   createRoadblockRigMesh,
+  createRoadsideSoldierMesh,
   createRpgSpotterMesh,
   type VehicleMeshHandle,
 } from './vehicleMesh';
@@ -34,10 +38,17 @@ export interface ConvoyTargetLike {
   getSpeed(): number;
   getCommandRigPosition(): THREE.Vector3;
   getVehiclePosition?(role: 'vanguard' | 'command' | 'rearguard'): THREE.Vector3 | null;
+  getStatuses?(): ConvoyVehicleStatus[];
   damageVehicle(role: 'vanguard' | 'command' | 'rearguard', amount: number): unknown;
 }
 
-export type EnemyType = 'technical' | 'interceptor' | 'roadblock' | 'spotter';
+export type EnemyType =
+  | 'technical'
+  | 'interceptor'
+  | 'roadblock'
+  | 'spotter'
+  | 'soldier'
+  | 'atgm';
 
 export interface EnemyHitResult {
   hit: boolean;
@@ -55,6 +66,7 @@ export interface EnemyEventCallbacks {
   onExplosion?: (position: THREE.Vector3, distanceFromCamera: number) => void;
   onTireBlowout?: () => void;
   onRpgLockWarning?: (urgency: number) => void;
+  onMissileLockWarning?: (urgency: number) => void;
   onPileup?: () => void;
   onEnemyFire?: (position: THREE.Vector3) => void;
 }
@@ -103,7 +115,11 @@ interface EnemyEntity {
 }
 
 interface ActiveRocket {
-  mesh: THREE.Mesh;
+  id: string;
+  isAtgm: boolean;
+  damage: number;
+  mesh: THREE.Group;
+  hitbox?: THREE.Mesh;
   position: THREE.Vector3;
   velocity: THREE.Vector3;
   targetRole: 'command' | 'vanguard' | 'rearguard';
@@ -115,6 +131,8 @@ interface ActiveRocket {
 const BURN_TO_DETONATE_SECONDS = 1.2;
 const RPG_LOCK_SECONDS = 2.5;
 const RPG_ROCKET_SPEED = 75;
+const ATGM_MISSILE_SPEED = 46;
+const ATGM_LETHAL_DAMAGE = 220;
 
 /**
  * Manages all hostile units (Dune Technicals, Armored Interceptors,
@@ -138,6 +156,8 @@ export class EnemyManager {
   // Wave director state
   private waveCooldown = 2.5;
   private spotterCooldown = 8.0;
+  private atgmCooldown = 14.0;
+  private squadCooldown = 10.0;
   private spawnedRoadblocks = new Set<number>();
   private lastCameraPos = new THREE.Vector3();
   private convoyBlockedSpeedFactor = 1.0;
@@ -149,6 +169,10 @@ export class EnemyManager {
   private readonly tmpProj = new THREE.Vector3();
   private readonly rocketGeo: THREE.CylinderGeometry;
   private readonly rocketMat: THREE.MeshBasicMaterial;
+  private readonly atgmCoreGeo: THREE.SphereGeometry;
+  private readonly atgmCoreMat: THREE.MeshBasicMaterial;
+  private readonly atgmHitboxGeo: THREE.SphereGeometry;
+  private readonly atgmHitboxMat: THREE.MeshBasicMaterial;
 
   constructor(
     scene: THREE.Scene,
@@ -165,7 +189,17 @@ export class EnemyManager {
 
     this.rocketGeo = new THREE.CylinderGeometry(0.14, 0.2, 1.4, 6);
     this.rocketGeo.rotateX(Math.PI / 2);
-    this.rocketMat = new THREE.MeshBasicMaterial({ color: 0xff6b22 });
+    this.rocketMat = new THREE.MeshBasicMaterial({ color: 0xff6b22, toneMapped: false });
+
+    this.atgmCoreGeo = new THREE.SphereGeometry(0.58, 10, 10);
+    this.atgmCoreMat = new THREE.MeshBasicMaterial({ color: 0xff2850, toneMapped: false });
+    this.atgmHitboxGeo = new THREE.SphereGeometry(2.6, 8, 8);
+    this.atgmHitboxMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      colorWrite: false,
+    });
 
     this.spawnAllRoadblocks();
   }
@@ -181,16 +215,26 @@ export class EnemyManager {
 
   private spawnAllRoadblocks(): void {
     const rbDistances = getRoadblockDistancesForScenario(this.scenario);
-    for (const rbDist of rbDistances) {
+    for (let i = 0; i < rbDistances.length; i++) {
+      const rbDist = rbDistances[i];
       if (this.spawnedRoadblocks.has(rbDist)) continue;
       this.spawnedRoadblocks.add(rbDist);
-      this.spawnRoadblockRig(rbDist);
+
+      // Alternate fortified barricade chicanes & roadblock rigs in OP-03 / OP-04
+      const useChicane = this.scenario.tier >= 3 && i % 2 === 1;
+      this.spawnRoadblockRig(rbDist, useChicane);
+
+      // Defending roadside ambush fireteam flanking chokepoints in OP-03 & OP-04
+      if (this.scenario.tier >= 3) {
+        const squadCount = this.scenario.tier >= 4 ? 3 : 2;
+        this.spawnRoadsideSquad(rbDist - 14, squadCount);
+      }
     }
   }
 
-  private spawnRoadblockRig(dist: number): void {
+  private spawnRoadblockRig(dist: number, chicane = false): void {
     const id = `enemy_roadblock_${this.nextId++}`;
-    const handle = createRoadblockRigMesh(id);
+    const handle = chicane ? createBarricadeChicaneMesh(id) : createRoadblockRigMesh(id);
     const pos = this.highway.getPointAt(dist).clone();
     const tangent = this.highway.getTangentAt(dist);
     const yaw = Math.atan2(tangent.x, tangent.z);
@@ -204,8 +248,8 @@ export class EnemyManager {
       id,
       type: 'roadblock',
       alive: true,
-      hp: 200,
-      maxHp: 200,
+      hp: chicane ? 220 : 200,
+      maxHp: chicane ? 220 : 200,
       dist,
       laneOffset: 0,
       targetLaneOffset: 0,
@@ -237,6 +281,125 @@ export class EnemyManager {
       rpgCooldown: 0,
       rpgWarningCooldown: 0,
       side: 1,
+    });
+  }
+
+  /**
+   * Spawns a tactical fireteam of Roadside Ambush Soldiers along highway shoulders
+   * behind sandbag/concrete barricades with glowing warning flares.
+   */
+  spawnRoadsideSquad(centerDist: number, count = 3): void {
+    const halfRoad = this.highway.getRoadWidth() * 0.5;
+    const maxDist = Math.max(180, this.scenario.distance - 100);
+    for (let i = 0; i < count; i++) {
+      const side: -1 | 1 = i % 2 === 0 ? -1 : 1;
+      const dist = THREE.MathUtils.clamp(centerDist + i * 9 - (count - 1) * 4.5, 120, maxDist);
+      const laneOffset = side * (halfRoad + 1.85);
+      const id = `enemy_soldier_${this.nextId++}`;
+      const handle = createRoadsideSoldierMesh(id);
+      const pos = this.computeHighwayPosition(dist, laneOffset);
+
+      handle.group.position.copy(pos);
+      handle.setThermalHighlight(this.thermalActive);
+      this.scene.add(handle.group);
+
+      this.enemies.push({
+        id,
+        type: 'soldier',
+        alive: true,
+        hp: 40,
+        maxHp: 40,
+        dist,
+        laneOffset,
+        targetLaneOffset: laneOffset,
+        speed: 0,
+        baseSpeed: 0,
+        position: pos,
+        prevPosition: pos.clone(),
+        velocity: new THREE.Vector3(),
+        yaw: 0,
+        handle,
+        tireBlown: false,
+        blownWheelIndex: -1,
+        swerveTimer: 0,
+        swerveDir: 1,
+        gunnerAlive: true,
+        burning: false,
+        burnTimer: 0,
+        burnEmitTimer: 0,
+        dustEmitTimer: 0,
+        sparkEmitTimer: 0,
+        hitJoltTimer: 0,
+        hitJoltSign: 1,
+        hitFlashTimer: 0,
+        fireTimer: 1.0 + Math.random() * 1.4,
+        burstRemaining: 0,
+        ramCooldown: 0,
+        lockTimer: 0,
+        lockDuration: 0,
+        rpgCooldown: 0,
+        rpgWarningCooldown: 0,
+        side,
+      });
+    }
+  }
+
+  /**
+   * Spawns a Heavy ATGM Missile Launcher crew on an elevated cliff/shoulder ledge
+   * (OP-03 & OP-04). Locks on with a thick magenta-crimson dual laser before firing
+   * a car-eliminating (yet mid-air shootable!) ATGM missile.
+   */
+  spawnAtgmLauncher(convoyDist: number): void {
+    const id = `enemy_atgm_${this.nextId++}`;
+    const handle = createMissileLauncherMesh(id);
+    const side: -1 | 1 = Math.random() > 0.5 ? 1 : -1;
+    const maxDist = Math.max(220, this.scenario.distance - 100);
+    const spawnDist = Math.min(maxDist, convoyDist + 130 + Math.random() * 55);
+    const pos = this.highway.getCliffLedgePosition(spawnDist, side).clone();
+
+    handle.group.position.copy(pos);
+    handle.setThermalHighlight(this.thermalActive);
+    this.scene.add(handle.group);
+
+    const lockDuration = this.scenario.tier >= 4 ? 3.4 : 4.2;
+
+    this.enemies.push({
+      id,
+      type: 'atgm',
+      alive: true,
+      hp: 45,
+      maxHp: 45,
+      dist: spawnDist,
+      laneOffset: side * 22,
+      targetLaneOffset: side * 22,
+      speed: 0,
+      baseSpeed: 0,
+      position: pos,
+      prevPosition: pos.clone(),
+      velocity: new THREE.Vector3(),
+      yaw: 0,
+      handle,
+      tireBlown: false,
+      blownWheelIndex: -1,
+      swerveTimer: 0,
+      swerveDir: 1,
+      gunnerAlive: true,
+      burning: false,
+      burnTimer: 0,
+      burnEmitTimer: 0,
+      dustEmitTimer: 0,
+      sparkEmitTimer: 0,
+      hitJoltTimer: 0,
+      hitJoltSign: 1,
+      hitFlashTimer: 0,
+      fireTimer: 0,
+      burstRemaining: 0,
+      ramCooldown: 0,
+      lockTimer: 0,
+      lockDuration,
+      rpgCooldown: 0.8,
+      rpgWarningCooldown: 0,
+      side,
     });
   }
 
@@ -415,15 +578,22 @@ export class EnemyManager {
         }
       }
     }
+    // Expose airborne ATGM missiles so players can intercept & shoot them down mid-flight!
+    for (const r of this.rockets) {
+      if (r.isAtgm && r.hitbox) {
+        targets.push(r.hitbox);
+      }
+    }
     return targets;
   }
 
   hasEntity(entityId: string): boolean {
-    return this.enemies.some((e) => e.id === entityId && e.alive);
+    if (this.enemies.some((e) => e.id === entityId && e.alive)) return true;
+    return this.rockets.some((r) => r.id === entityId && r.isAtgm);
   }
 
   /**
-   * Apply a ballistic hit to a tagged enemy sub-mesh hitbox.
+   * Apply a ballistic hit to a tagged enemy sub-mesh hitbox (or an airborne ATGM missile!).
    * `damageMult` scales impact damage per active sniper rifle (e.g. 2.1x for .50 BMG).
    */
   applyHit(
@@ -432,6 +602,37 @@ export class EnemyManager {
     hitPoint: THREE.Vector3,
     damageMult = 1.0
   ): EnemyHitResult {
+    // Check shootable mid-air ATGM missile interception first!
+    const rocketIdx = this.rockets.findIndex((r) => r.id === entityId && r.isAtgm);
+    if (rocketIdx !== -1) {
+      const r = this.rockets[rocketIdx];
+      const pos = r.position.clone();
+      this.particles.emitExplosion(pos, 1.35);
+      this.particles.emitImpactSparks(pos, undefined, true);
+      const camDist = pos.distanceTo(this.lastCameraPos);
+      this.callbacks.onExplosion?.(pos, camDist);
+
+      this.scene.remove(r.mesh);
+      this.rockets.splice(rocketIdx, 1);
+
+      const pts = 400;
+      const evt: HitMarkerEvent = {
+        kind: 'kill',
+        label: 'MISSILE INTERCEPTED',
+        points: pts,
+      };
+      this.callbacks.onHitMarker?.(evt);
+      this.callbacks.onScore?.(pts, true, 'atgm');
+      return {
+        hit: true,
+        hitMarker: evt,
+        killed: true,
+        weakPoint: true,
+        enemyType: 'atgm',
+        explosionAt: pos,
+      };
+    }
+
     const enemy = this.enemies.find((e) => e.id === entityId && e.alive);
     if (!enemy) {
       return { hit: false, killed: false, weakPoint: false };
@@ -443,23 +644,45 @@ export class EnemyManager {
     enemy.hitFlashTimer = 0.14;
     enemy.handle.setHitFlash(1.0);
 
-    // Cliffside RPG Spotter: instant counter-snipe elimination
-    if (enemy.type === 'spotter' || hitZone === 'spotter') {
+    // Infantry / ATGM Crew / Cliffside RPG Spotter: 1-shot counter-snipe elimination
+    if (
+      enemy.type === 'spotter' ||
+      enemy.type === 'soldier' ||
+      enemy.type === 'atgm' ||
+      hitZone === 'spotter'
+    ) {
       this.particles.emitImpactSparks(hitPoint, undefined, true);
+      if (enemy.type === 'atgm') {
+        this.particles.emitExplosion(enemy.position, 0.9);
+      }
       this.eliminateSpotter(enemy);
+
+      const label =
+        enemy.type === 'atgm'
+          ? 'ATGM CREW NEUTRALIZED'
+          : enemy.type === 'soldier'
+            ? 'ROADSIDE TROOPER'
+            : 'RPG COUNTER-SNIPE';
+      const pts =
+        enemy.type === 'atgm'
+          ? 350
+          : enemy.type === 'soldier'
+            ? 175
+            : SCORE_SPOTTER_KILL;
+
       const evt: HitMarkerEvent = {
         kind: 'kill',
-        label: 'RPG COUNTER-SNIPE',
-        points: SCORE_SPOTTER_KILL,
+        label,
+        points: pts,
       };
       this.callbacks.onHitMarker?.(evt);
-      this.callbacks.onScore?.(SCORE_SPOTTER_KILL, true, 'spotter');
+      this.callbacks.onScore?.(pts, true, enemy.type);
       return {
         hit: true,
         hitMarker: evt,
         killed: true,
         weakPoint: true,
-        enemyType: 'spotter',
+        enemyType: enemy.type,
       };
     }
 
@@ -624,9 +847,13 @@ export class EnemyManager {
 
       if (enemy.hp <= 0) {
         kills++;
-        if (enemy.type === 'spotter') {
+        if (enemy.type === 'spotter' || enemy.type === 'soldier' || enemy.type === 'atgm') {
           this.eliminateSpotter(enemy);
-          this.callbacks.onScore?.(SCORE_SPOTTER_KILL, true, 'spotter');
+          this.callbacks.onScore?.(
+            enemy.type === 'soldier' ? 175 : SCORE_SPOTTER_KILL,
+            true,
+            enemy.type
+          );
         } else {
           this.detonateVehicle(enemy, true);
           const pts = SCORE_CHASSIS_KILL + 100;
@@ -701,7 +928,10 @@ export class EnemyManager {
       let type: ThreatIndicator['type'] | null = null;
       let urgency = 0;
 
-      if (e.type === 'spotter' && e.lockTimer > 0) {
+      if (e.type === 'atgm' && e.lockTimer > 0) {
+        type = 'missile';
+        urgency = Math.min(1, e.lockTimer / Math.max(0.1, e.lockDuration));
+      } else if (e.type === 'spotter' && e.lockTimer > 0) {
         type = 'rpg';
         urgency = Math.min(1, e.lockTimer / Math.max(0.1, e.lockDuration));
       } else if (e.type === 'interceptor') {
@@ -709,9 +939,9 @@ export class EnemyManager {
         urgency = e.tireBlown ? 0.25 : 0.75;
       } else if (e.type === 'roadblock') {
         const distFromCam = e.position.distanceTo(this.lastCameraPos);
-        if (distFromCam < 220) {
+        if (distFromCam < 240) {
           type = 'roadblock';
-          urgency = Math.max(0.2, Math.min(1, 1 - distFromCam / 220));
+          urgency = Math.max(0.2, Math.min(1, 1 - distFromCam / 240));
         }
       }
 
@@ -733,6 +963,24 @@ export class EnemyManager {
         angleRad,
         urgency,
         type,
+      });
+    }
+
+    // Also emit high-urgency 'missile' threat indicator for airborne shootable ATGM missiles!
+    for (const r of this.rockets) {
+      if (!r.isAtgm) continue;
+      this.tmpProj.copy(r.position).project(camera);
+      let nx = this.tmpProj.x;
+      let ny = this.tmpProj.y;
+      if (this.tmpProj.z > 1) {
+        nx = -nx;
+        ny = -ny;
+      }
+      threats.push({
+        id: r.id,
+        angleRad: Math.atan2(-ny, nx),
+        urgency: 1.0,
+        type: 'missile',
       });
     }
 
@@ -869,10 +1117,17 @@ export class EnemyManager {
       } else if (e.type === 'roadblock') {
         const blocked = this.updateRoadblock(e, clampedDt, convoy, convoyDist);
         if (blocked) {
-          convoySlowFactor = Math.min(convoySlowFactor, 0.35);
+          convoySlowFactor = Math.min(
+            convoySlowFactor,
+            this.scenario.tier >= 4 ? 0.28 : 0.35
+          );
         }
       } else if (e.type === 'spotter') {
         this.updateSpotter(e, clampedDt, convoyDist, commandPos);
+      } else if (e.type === 'soldier') {
+        this.updateSoldier(e, clampedDt, convoy, convoyDist);
+      } else if (e.type === 'atgm') {
+        this.updateAtgmLauncher(e, clampedDt, convoy, convoyDist);
       }
 
       if (e.alive && clampedDt > 0.0001) {
@@ -968,6 +1223,29 @@ export class EnemyManager {
         this.spawnRpgSpotter(convoyDist + 58, -1);
       }
       this.spotterCooldown = Math.max(6.2, (15.5 - sector * 1.6) / Math.sqrt(intensity));
+    }
+
+    // OP-03 & OP-04: Roadside Ambush Soldier Fireteams
+    if (tier >= 3 && convoyDist > 120 && convoyDist < this.scenario.distance - 180) {
+      const activeSoldiers = this.enemies.filter((e) => e.alive && e.type === 'soldier').length;
+      const maxSoldiers = tier >= 4 ? 7 : 4;
+      this.squadCooldown -= dt;
+      if (this.squadCooldown <= 0 && activeSoldiers < maxSoldiers) {
+        const count = tier >= 4 ? 3 + Math.floor(Math.random() * 2) : 2 + Math.floor(Math.random() * 2);
+        this.spawnRoadsideSquad(convoyDist + 140 + Math.random() * 45, count);
+        this.squadCooldown = tier >= 4 ? 14.0 : 19.0;
+      }
+    }
+
+    // OP-03 & OP-04: Car-Eliminating Heavy ATGM Missile Launcher (max 1 active, fair cooldown)
+    if (tier >= 3 && convoyDist > 220 && convoyDist < this.scenario.distance - 220) {
+      const activeAtgm = this.enemies.some((e) => e.alive && e.type === 'atgm');
+      const activeAtgmMissile = this.rockets.some((r) => r.isAtgm);
+      this.atgmCooldown -= dt;
+      if (this.atgmCooldown <= 0 && !activeAtgm && !activeAtgmMissile) {
+        this.spawnAtgmLauncher(convoyDist);
+        this.atgmCooldown = tier >= 4 ? 17.0 : 26.0;
+      }
     }
   }
 
@@ -1251,6 +1529,146 @@ export class EnemyManager {
     }
   }
 
+  private updateSoldier(
+    e: EnemyEntity,
+    dt: number,
+    convoy: ConvoyTargetLike,
+    convoyDist: number
+  ): void {
+    const commandPos = convoy.getCommandRigPosition();
+    const dx = commandPos.x - e.position.x;
+    const dz = commandPos.z - e.position.z;
+    e.yaw = Math.atan2(dx, dz);
+    e.handle.group.rotation.y = e.yaw;
+
+    // Despawn once convoy has passed well beyond
+    if (convoyDist - e.dist > 85) {
+      e.alive = false;
+      this.removeEnemyVisual(e);
+      return;
+    }
+
+    const gap = Math.abs(e.dist - convoyDist);
+    if (gap > 195) return;
+
+    e.fireTimer -= dt;
+    if (e.fireTimer <= 0) {
+      if (e.burstRemaining <= 0) {
+        e.burstRemaining = 3;
+      }
+      const muzzleWorld = this.tmpVec;
+      if (e.handle.muzzlePoint) {
+        e.handle.muzzlePoint.getWorldPosition(muzzleWorld);
+      } else {
+        muzzleWorld.copy(e.position).add(new THREE.Vector3(0, 1.5, 0));
+      }
+
+      // 25% of bursts fire dramatic suppressive tracers near the overwatch camera for battlefield immersion!
+      const suppressCamera = Math.random() < 0.25 && this.lastCameraPos.lengthSq() > 1;
+      if (suppressCamera) {
+        const flybyTarget = this.tmpVec2.copy(this.lastCameraPos);
+        flybyTarget.x += (Math.random() - 0.5) * 9;
+        flybyTarget.y += (Math.random() - 0.5) * 4;
+        flybyTarget.z += (Math.random() - 0.5) * 9;
+        const aimDir = this.tmpForward.subVectors(flybyTarget, muzzleWorld).normalize();
+        this.particles.emitMuzzleFlash(muzzleWorld, aimDir, true);
+        this.particles.emitTracer(muzzleWorld, flybyTarget, 155, true);
+      } else {
+        const roles: Array<'vanguard' | 'command' | 'rearguard'> = ['vanguard', 'command', 'rearguard'];
+        const targetRole = roles[Math.floor(Math.random() * roles.length)];
+        const targetPos = convoy.getVehiclePosition?.(targetRole) ?? commandPos;
+        const aimDir = this.tmpForward.subVectors(targetPos, muzzleWorld).normalize();
+        this.particles.emitMuzzleFlash(muzzleWorld, aimDir, false);
+        this.particles.emitTracer(muzzleWorld, targetPos, 150, false);
+        convoy.damageVehicle(targetRole, 1.6);
+      }
+
+      this.callbacks.onEnemyFire?.(muzzleWorld);
+      e.burstRemaining--;
+      e.fireTimer = e.burstRemaining > 0 ? 0.16 : 2.1 + Math.random() * 1.4;
+    }
+  }
+
+  private pickAtgmTargetRole(convoy: ConvoyTargetLike): 'vanguard' | 'rearguard' | 'command' {
+    // Smartly target surviving escort cars BEFORE Command Rig so losing 1 car is dramatic, not instant game over!
+    const statuses = convoy.getStatuses?.();
+    if (statuses) {
+      const escorts = statuses.filter(
+        (s) => s.alive && (s.role === 'vanguard' || s.role === 'rearguard')
+      );
+      if (escorts.length > 0) {
+        return escorts[0].role as 'vanguard' | 'rearguard';
+      }
+    }
+    return 'command';
+  }
+
+  private updateAtgmLauncher(
+    e: EnemyEntity,
+    dt: number,
+    convoy: ConvoyTargetLike,
+    convoyDist: number
+  ): void {
+    const targetRole = this.pickAtgmTargetRole(convoy);
+    const targetPos = convoy.getVehiclePosition?.(targetRole) ?? convoy.getCommandRigPosition();
+
+    const dx = targetPos.x - e.position.x;
+    const dz = targetPos.z - e.position.z;
+    e.yaw = Math.atan2(dx, dz);
+    e.handle.group.rotation.y = e.yaw;
+
+    const distToConvoy = Math.abs(e.dist - convoyDist);
+    if (distToConvoy > 210) {
+      if (e.handle.laserBeam) e.handle.laserBeam.visible = false;
+      if (convoyDist - e.dist > 140) {
+        e.alive = false;
+        this.removeEnemyVisual(e);
+      }
+      return;
+    }
+
+    if (e.rpgCooldown > 0) {
+      e.rpgCooldown -= dt;
+      if (e.handle.laserBeam) e.handle.laserBeam.visible = false;
+      return;
+    }
+
+    // Thick pulsing magenta-crimson dual laser lock-on telegraph (4.2s OP-03 / 3.4s OP-04)
+    e.lockTimer += dt;
+    const urgency = Math.min(1, e.lockTimer / e.lockDuration);
+
+    if (e.handle.laserBeam && e.handle.muzzlePoint) {
+      e.handle.laserBeam.visible = true;
+      const muzzleWorld = this.tmpVec;
+      e.handle.muzzlePoint.getWorldPosition(muzzleWorld);
+      const aimWorld = this.tmpVec2.copy(targetPos);
+      aimWorld.y += 1.5;
+
+      const beamLen = muzzleWorld.distanceTo(aimWorld);
+      const pulseWidth = 1.0 + Math.sin(e.lockTimer * (12 + urgency * 18)) * 0.35;
+      e.handle.laserBeam.scale.set(pulseWidth, pulseWidth, beamLen);
+      e.handle.laserBeam.lookAt(aimWorld);
+    }
+
+    e.rpgWarningCooldown -= dt;
+    if (e.rpgWarningCooldown <= 0) {
+      e.rpgWarningCooldown = urgency > 0.65 ? 0.28 : 0.6;
+      const alertLevel = Math.min(1, 0.55 + urgency * 0.45);
+      if (this.callbacks.onMissileLockWarning) {
+        this.callbacks.onMissileLockWarning(alertLevel);
+      } else {
+        this.callbacks.onRpgLockWarning?.(alertLevel);
+      }
+    }
+
+    if (e.lockTimer >= e.lockDuration) {
+      this.fireAtgmMissile(e, targetRole, targetPos);
+      e.lockTimer = 0;
+      e.rpgCooldown = 9.5;
+      if (e.handle.laserBeam) e.handle.laserBeam.visible = false;
+    }
+  }
+
   private fireRpgRocket(spotter: EnemyEntity, commandPos: THREE.Vector3): void {
     const startPos = new THREE.Vector3();
     if (spotter.handle.muzzlePoint) {
@@ -1265,16 +1683,21 @@ export class EnemyManager {
     const dir = new THREE.Vector3().subVectors(targetPos, startPos).normalize();
     const vel = dir.multiplyScalar(RPG_ROCKET_SPEED);
 
-    const mesh = new THREE.Mesh(this.rocketGeo, this.rocketMat);
-    mesh.position.copy(startPos);
-    mesh.lookAt(targetPos);
-    this.scene.add(mesh);
+    const group = new THREE.Group();
+    const body = new THREE.Mesh(this.rocketGeo, this.rocketMat);
+    group.add(body);
+    group.position.copy(startPos);
+    group.lookAt(targetPos);
+    this.scene.add(group);
 
     this.particles.emitMuzzleFlash(startPos, dir, true);
     this.particles.emitSmoke(startPos, 4, false, 0.9);
 
     this.rockets.push({
-      mesh,
+      id: `rocket_rpg_${this.nextId++}`,
+      isAtgm: false,
+      damage: 22,
+      mesh: group,
       position: startPos,
       velocity: vel,
       targetRole: 'command',
@@ -1284,28 +1707,102 @@ export class EnemyManager {
     });
   }
 
+  private fireAtgmMissile(
+    launcher: EnemyEntity,
+    targetRole: 'vanguard' | 'rearguard' | 'command',
+    targetPos: THREE.Vector3
+  ): void {
+    const startPos = new THREE.Vector3();
+    if (launcher.handle.muzzlePoint) {
+      launcher.handle.muzzlePoint.getWorldPosition(startPos);
+    } else {
+      startPos.copy(launcher.position).add(new THREE.Vector3(0, 2.1, 0));
+    }
+
+    const aimPos = targetPos.clone();
+    aimPos.y += 1.35;
+
+    const dir = new THREE.Vector3().subVectors(aimPos, startPos).normalize();
+    const vel = dir.multiplyScalar(ATGM_MISSILE_SPEED);
+
+    const id = `rocket_atgm_${this.nextId++}`;
+    const group = new THREE.Group();
+
+    const body = new THREE.Mesh(this.rocketGeo, this.rocketMat);
+    body.scale.set(1.6, 1.6, 1.9);
+    group.add(body);
+
+    // Large glowing orange-red flare core so players can track & shoot the missile mid-air!
+    const flare = new THREE.Mesh(this.atgmCoreGeo, this.atgmCoreMat);
+    flare.position.set(0, 0, -0.7);
+    group.add(flare);
+
+    // Generous invisible raycastable hitbox tagged with 'barrel' for mid-air interception
+    const hitbox = new THREE.Mesh(this.atgmHitboxGeo, this.atgmHitboxMat);
+    hitbox.userData = { entityId: id, hitZone: 'barrel' as HitZone };
+    group.add(hitbox);
+
+    group.position.copy(startPos);
+    group.lookAt(aimPos);
+    this.scene.add(group);
+
+    this.particles.emitMuzzleFlash(startPos, dir, true);
+    this.particles.emitSmoke(startPos, 7, false, 1.25);
+
+    this.rockets.push({
+      id,
+      isAtgm: true,
+      damage: ATGM_LETHAL_DAMAGE,
+      mesh: group,
+      hitbox,
+      position: startPos,
+      velocity: vel,
+      targetRole,
+      age: 0,
+      maxAge: 8.0,
+      smokeTimer: 0,
+    });
+  }
+
   private updateRockets(dt: number, convoy: ConvoyTargetLike, commandPos: THREE.Vector3): void {
     for (let i = this.rockets.length - 1; i >= 0; i--) {
       const r = this.rockets[i];
       r.age += dt;
-      r.position.addScaledVector(r.velocity, dt);
-      r.mesh.position.copy(r.position);
 
-      r.smokeTimer += dt;
-      if (r.smokeTimer >= 0.025) {
-        r.smokeTimer = 0;
-        this.particles.emitSmoke(r.position, 1, false, 0.55);
-        this.particles.emitFire(r.position, 1, 0.4);
+      const targetPos = convoy.getVehiclePosition?.(r.targetRole) ?? commandPos;
+
+      // Mild wire-guided homing for ATGM missiles so they visibly track the moving escort car
+      if (r.isAtgm) {
+        this.tmpVec.copy(targetPos);
+        this.tmpVec.y += 1.25;
+        this.tmpForward.subVectors(this.tmpVec, r.position).normalize();
+        r.velocity.lerp(this.tmpForward.multiplyScalar(ATGM_MISSILE_SPEED), Math.min(1, dt * 3.5));
       }
 
-      const distToTarget = r.position.distanceTo(commandPos);
-      if (distToTarget < 4.5 || r.position.y <= 0.3 || r.age >= r.maxAge) {
-        this.particles.emitExplosion(r.position, 1.35);
+      r.position.addScaledVector(r.velocity, dt);
+      r.mesh.position.copy(r.position);
+      if (r.isAtgm) {
+        r.mesh.lookAt(this.tmpVec2.copy(r.position).add(r.velocity));
+      }
+
+      r.smokeTimer += dt;
+      if (r.smokeTimer >= (r.isAtgm ? 0.02 : 0.025)) {
+        r.smokeTimer = 0;
+        this.particles.emitSmoke(r.position, 1, false, r.isAtgm ? 0.85 : 0.55);
+        this.particles.emitFire(r.position, 1, r.isAtgm ? 0.72 : 0.4);
+      }
+
+      const distToTarget = r.position.distanceTo(targetPos);
+      if (distToTarget < 4.8 || r.position.y <= 0.3 || r.age >= r.maxAge) {
+        this.particles.emitExplosion(r.position, r.isAtgm ? 1.85 : 1.35);
+        if (r.isAtgm) {
+          this.particles.emitDebris(r.position, 10, 1.1);
+        }
         const camDist = r.position.distanceTo(this.lastCameraPos);
         this.callbacks.onExplosion?.(r.position, camDist);
 
-        if (distToTarget < 9.5) {
-          convoy.damageVehicle(r.targetRole, 22);
+        if (distToTarget < 10.5) {
+          convoy.damageVehicle(r.targetRole, r.damage);
         }
 
         this.scene.remove(r.mesh);
@@ -1361,6 +1858,8 @@ export class EnemyManager {
     this.nextId = 1;
     this.waveCooldown = 2.5;
     this.spotterCooldown = 8.0;
+    this.atgmCooldown = this.scenario.tier >= 4 ? 12.0 : 18.0;
+    this.squadCooldown = 8.5;
     this.thermalActive = false;
     this.convoyBlockedSpeedFactor = 1.0;
     this.spawnedRoadblocks.clear();
@@ -1380,5 +1879,9 @@ export class EnemyManager {
     this.rockets = [];
     this.rocketGeo.dispose();
     this.rocketMat.dispose();
+    this.atgmCoreGeo.dispose();
+    this.atgmCoreMat.dispose();
+    this.atgmHitboxGeo.dispose();
+    this.atgmHitboxMat.dispose();
   }
 }

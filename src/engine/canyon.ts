@@ -46,7 +46,9 @@ const GUARDRAIL_POSTS_PER_CHUNK = 36;
 const BARRIERS_PER_CHUNK = 28;
 const MARKERS_PER_CHUNK = 24;
 const MILEPOSTS_PER_CHUNK = 12;
-const FLARES_PER_CHUNK = 8;
+const FLARES_PER_CHUNK = 10;
+const LAVA_STRIPS_PER_CHUNK = 20;
+const DRAGONS_TEETH_PER_CHUNK = 12;
 const SCRUB_PER_CHUNK = 34;
 const DASHES_PER_CHUNK = 15;
 const DUST_MOTE_COUNT = 220;
@@ -156,6 +158,8 @@ interface CanyonChunk {
   solarMarkers: THREE.InstancedMesh;
   mileposts: THREE.InstancedMesh;
   flares: THREE.InstancedMesh;
+  lavaStrips: THREE.InstancedMesh;
+  dragonsTeeth: THREE.InstancedMesh;
   scrub: THREE.InstancedMesh;
   dashes: THREE.InstancedMesh;
   gantry: THREE.Group;
@@ -174,6 +178,7 @@ export class CanyonPool {
   private readonly highway: HighwaySpline;
   private readonly chunks: CanyonChunk[] = [];
   private readonly tunnelGroup: THREE.Group;
+  private readonly gantryLights: [THREE.PointLight, THREE.PointLight];
   private readonly dustPoints: THREE.Points;
   private readonly dustMat: THREE.PointsMaterial;
   private readonly dustOffsets: Float32Array;
@@ -191,6 +196,8 @@ export class CanyonPool {
   private readonly markerMat: THREE.MeshStandardMaterial;
   private readonly milepostMat: THREE.MeshStandardMaterial;
   private readonly flareMat: THREE.MeshStandardMaterial;
+  private readonly lavaMat: THREE.MeshStandardMaterial;
+  private readonly obsidianMat: THREE.MeshStandardMaterial;
   private readonly gantryBeaconMat: THREE.MeshStandardMaterial;
   private readonly scrubMat: THREE.MeshStandardMaterial;
   private readonly dashMat: THREE.MeshStandardMaterial;
@@ -202,6 +209,8 @@ export class CanyonPool {
   private readonly markerGeo: THREE.BufferGeometry;
   private readonly milepostGeo: THREE.BufferGeometry;
   private readonly flareGeo: THREE.BufferGeometry;
+  private readonly lavaGeo: THREE.BufferGeometry;
+  private readonly toothGeo: THREE.BufferGeometry;
   private readonly scrubGeo: THREE.BufferGeometry;
   private readonly dashGeo: THREE.BufferGeometry;
 
@@ -285,10 +294,29 @@ export class CanyonPool {
     });
 
     this.flareMat = new THREE.MeshStandardMaterial({
-      color: 0xff6b4a,
-      emissive: 0xff3b1f,
-      emissiveIntensity: 4.2,
+      color: 0xff785a,
+      emissive: 0xff4526,
+      emissiveIntensity: 4.0,
       roughness: 0.2,
+    });
+
+    // Glowing molten magma channels running outside guardrails in OP-04 (balanced below bloom glare)
+    this.lavaMat = new THREE.MeshStandardMaterial({
+      color: 0xa82e0c,
+      emissive: 0xd93c00,
+      emissiveIntensity: 0.9,
+      roughness: 0.35,
+      metalness: 0.05,
+    });
+
+    // Jagged obsidian dragon's-teeth roadside formations in OP-04
+    this.obsidianMat = new THREE.MeshStandardMaterial({
+      color: 0x3b3538,
+      emissive: 0x290e04,
+      emissiveIntensity: 0.35,
+      roughness: 0.42,
+      metalness: 0.55,
+      flatShading: true,
     });
 
     this.gantryBeaconMat = new THREE.MeshStandardMaterial({
@@ -319,7 +347,10 @@ export class CanyonPool {
     this.postGeo = new THREE.BoxGeometry(0.18, 1.15, 0.18);
     this.markerGeo = new THREE.BoxGeometry(0.28, 0.12, 0.45);
     this.milepostGeo = new THREE.BoxGeometry(0.16, 1.45, 0.12);
-    this.flareGeo = new THREE.CylinderGeometry(0.14, 0.2, 0.55, 6);
+    this.flareGeo = new THREE.CylinderGeometry(0.16, 0.22, 0.85, 6);
+    this.lavaGeo = new THREE.BoxGeometry(2.1, 0.14, 15.5);
+    this.toothGeo = new THREE.ConeGeometry(0.85, 2.7, 5);
+    this.toothGeo.translate(0, 1.35, 0);
     this.scrubGeo = new THREE.IcosahedronGeometry(0.85, 0);
     this.dashGeo = new THREE.BoxGeometry(0.3, 0.05, 5.6);
 
@@ -328,6 +359,14 @@ export class CanyonPool {
       this.chunks.push(chunk);
       this.scene.add(chunk.group);
     }
+
+    // 2 pooled non-shadow-casting PointLights repositioned to the 2 nearest active gantries (60+ FPS)
+    const gl0 = new THREE.PointLight(0xffd296, 0, 56, 1.45);
+    gl0.castShadow = false;
+    const gl1 = new THREE.PointLight(0xffd296, 0, 56, 1.45);
+    gl1.castShadow = false;
+    this.gantryLights = [gl0, gl1];
+    this.scene.add(gl0, gl1);
 
     // Subtle golden-hour atmospheric dust motes drifting across the canyon
     const dustPositions = new Float32Array(DUST_MOTE_COUNT * 3);
@@ -488,11 +527,6 @@ export class CanyonPool {
     roadPool.position.set(0, 0.07, 0);
     floodlights.add(roadPool);
 
-    // Real dynamic PointLight so vehicles racing through the gantry light up dramatically
-    const gantryLight = new THREE.PointLight(0xffd296, 46, 52, 1.45);
-    gantryLight.position.set(0, height - 2.0, 0);
-    floodlights.add(gantryLight);
-
     g.add(floodlights);
     return { group: g, floodlights };
   }
@@ -588,6 +622,22 @@ export class CanyonPool {
     flares.visible = false;
     group.add(flares);
 
+    const lavaStrips = new THREE.InstancedMesh(this.lavaGeo, this.lavaMat, LAVA_STRIPS_PER_CHUNK);
+    lavaStrips.frustumCulled = false;
+    lavaStrips.visible = false;
+    group.add(lavaStrips);
+
+    const dragonsTeeth = new THREE.InstancedMesh(
+      this.toothGeo,
+      this.obsidianMat,
+      DRAGONS_TEETH_PER_CHUNK
+    );
+    dragonsTeeth.castShadow = true;
+    dragonsTeeth.receiveShadow = true;
+    dragonsTeeth.frustumCulled = false;
+    dragonsTeeth.visible = false;
+    group.add(dragonsTeeth);
+
     const scrub = new THREE.InstancedMesh(this.scrubGeo, this.scrubMat, SCRUB_PER_CHUNK);
     scrub.castShadow = true;
     scrub.receiveShadow = true;
@@ -619,6 +669,8 @@ export class CanyonPool {
       solarMarkers,
       mileposts,
       flares,
+      lavaStrips,
+      dragonsTeeth,
       scrub,
       dashes,
       gantry,
@@ -707,19 +759,19 @@ export class CanyonPool {
       this.dustMat.size = 1.5;
       this.dustMat.opacity = 0.34;
     } else if (scenario === 'volcanic_caldera') {
-      this.cliffMat.emissive.setHex(0x451204);
-      this.cliffMat.emissiveIntensity = 0.35;
-      this.boulderMat.color.setHex(0x52423d);
-      this.spireMat.color.setHex(0x4a3934);
-      this.scrubMat.color.setHex(0x33241f);
-      this.barrierMat.color.setHex(0x5c534f);
-      this.dashMat.emissive.setHex(0x523908);
-      this.dashMat.emissiveIntensity = 0.45;
+      this.cliffMat.emissive.setHex(0x662008);
+      this.cliffMat.emissiveIntensity = 0.42;
+      this.boulderMat.color.setHex(0x7c6a64);
+      this.spireMat.color.setHex(0x6e5c56);
+      this.scrubMat.color.setHex(0x47332c);
+      this.barrierMat.color.setHex(0x8c817b);
+      this.dashMat.emissive.setHex(0xffa826);
+      this.dashMat.emissiveIntensity = 1.25;
       this.markerMat.color.setHex(0xffd27a);
-      this.markerMat.emissive.setHex(0xff9e2c);
-      this.markerMat.emissiveIntensity = 3.1;
-      this.milepostMat.emissiveIntensity = 1.3;
-      this.dustMat.color.setHex(0xff7722);
+      this.markerMat.emissive.setHex(0xff8c1a);
+      this.markerMat.emissiveIntensity = 3.8;
+      this.milepostMat.emissiveIntensity = 2.2;
+      this.dustMat.color.setHex(0xff8c33);
       this.dustMat.size = 1.95;
       this.dustMat.opacity = 0.85;
     } else {
@@ -748,6 +800,7 @@ export class CanyonPool {
 
     this.rebuildAround(this.lastConvoyDist);
     this.updateDustMotes(this.lastConvoyDist);
+    this.updatePooledGantryLights(this.lastConvoyDist);
   }
 
   private rebuildAround(convoyDist: number): void {
@@ -786,12 +839,51 @@ export class CanyonPool {
     posAttr.needsUpdate = true;
   }
 
+  private updatePooledGantryLights(convoyDist: number): void {
+    const active =
+      this.currentScenario === 'night_corridor' || this.currentScenario === 'volcanic_caldera';
+    if (!active) {
+      this.gantryLights[0].intensity = 0;
+      this.gantryLights[1].intensity = 0;
+      return;
+    }
+
+    const colorHex = this.currentScenario === 'volcanic_caldera' ? 0xffae5c : 0xd8ecff;
+    const baseIntensity = this.currentScenario === 'volcanic_caldera' ? 54 : 50;
+
+    // Pick the 2 visible gantries closest to the convoy
+    const candidates: { distSq: number; pos: THREE.Vector3 }[] = [];
+    this.highway.getPointAt(convoyDist, this._p);
+    for (const chunk of this.chunks) {
+      if (!chunk.gantry.visible || !chunk.gantryFloodlights.visible) continue;
+      const dSq = chunk.gantry.position.distanceToSquared(this._p);
+      candidates.push({ distSq: dSq, pos: chunk.gantry.position });
+    }
+    candidates.sort((a, b) => a.distSq - b.distSq);
+
+    for (let i = 0; i < 2; i++) {
+      const light = this.gantryLights[i];
+      const cand = candidates[i];
+      if (cand) {
+        light.color.setHex(colorHex);
+        light.intensity = baseIntensity;
+        light.position.set(cand.pos.x, cand.pos.y + 8.2, cand.pos.z);
+      } else {
+        light.intensity = 0;
+      }
+    }
+  }
+
   public update(convoyDist: number, dt = 0.016): void {
     this.lastConvoyDist = convoyDist;
     this.elapsedTime += dt;
     this.highway.updateBeacons(this.elapsedTime);
     this.gantryBeaconMat.emissiveIntensity = 2.4 + 1.4 * Math.sin(this.elapsedTime * 3.8);
+    if (this.currentScenario === 'volcanic_caldera') {
+      this.lavaMat.emissiveIntensity = 0.9 + 0.15 * Math.sin(this.elapsedTime * 2.6);
+    }
     this.updateDustMotes(convoyDist);
+    this.updatePooledGantryLights(convoyDist);
 
     const desiredFirst = Math.floor(convoyDist / CHUNK_LENGTH) - 1;
     const desiredLast = desiredFirst + CHUNK_COUNT - 1;
@@ -943,20 +1035,20 @@ export class CanyonPool {
           }
         } else if (this.currentScenario === 'night_corridor') {
           if (pIndex <= 1) {
-            this._color.setRGB(0.68, 0.78, 0.94);
-          } else if (strata > 0.55) {
-            this._color.setRGB(0.86, 0.94, 1.0);
+            this._color.setRGB(0.76, 0.86, 1.0);
+          } else if (strata > 0.52) {
+            this._color.setRGB(0.95, 1.0, 1.0);
           } else {
-            this._color.setRGB(0.60, 0.70, 0.86);
+            this._color.setRGB(0.68, 0.78, 0.94);
           }
         } else if (this.currentScenario === 'volcanic_caldera') {
           if (pIndex <= 1) {
-            // Subtle magma-amber glow near canyon floor
-            this._color.setRGB(1.0, 0.56, 0.32);
-          } else if (strata > 0.65) {
-            this._color.setRGB(0.68, 0.52, 0.46);
+            // Glowing magma-amber rim along canyon floor ditches
+            this._color.setRGB(1.0, 0.68, 0.38);
+          } else if (strata > 0.58) {
+            this._color.setRGB(0.92, 0.78, 0.72);
           } else {
-            this._color.setRGB(0.46, 0.38, 0.36);
+            this._color.setRGB(0.72, 0.62, 0.58);
           }
         } else {
           if (pIndex <= 1) {
@@ -1145,18 +1237,20 @@ export class CanyonPool {
     }
     chunk.mileposts.instanceMatrix.needsUpdate = true;
 
-    // 5. Overhead steel highway gantry (every chunk in night_corridor with active floodlights!)
+    // 5. Overhead steel highway gantry (every chunk in OP-03 & OP-04 with floodlights!)
     const isNight = this.currentScenario === 'night_corridor';
+    const isVolcanic = this.currentScenario === 'volcanic_caldera';
+    const useFloodlights = isNight || isVolcanic;
     const gantryDist = startDist + CHUNK_LENGTH * 0.5;
     const showGantry =
       chunkIndex >= 0 &&
-      (isNight || chunkIndex % 2 === 0) &&
+      (useFloodlights || chunkIndex % 2 === 0) &&
       gantryDist < this.highway.missionDistance - 100;
     if (showGantry) {
       this.highway.getPointAt(gantryDist, this._p);
       this.highway.getTangentAt(gantryDist, this._t);
       chunk.gantry.visible = true;
-      chunk.gantryFloodlights.visible = isNight;
+      chunk.gantryFloodlights.visible = useFloodlights;
       chunk.gantry.position.copy(this._p);
       chunk.gantry.lookAt(this._p.x + this._t.x, this._p.y + this._t.y, this._p.z + this._t.z);
     } else {
@@ -1164,7 +1258,7 @@ export class CanyonPool {
       chunk.gantryFloodlights.visible = false;
     }
 
-    // Roadside emergency flare markers (active in night_corridor for high-contrast shoulder guidance)
+    // Roadside security floodlight pylons / flares (OP-03 Nightfall Corridor)
     chunk.flares.visible = isNight;
     if (isNight) {
       for (let i = 0; i < FLARES_PER_CHUNK; i++) {
@@ -1172,18 +1266,73 @@ export class CanyonPool {
         const side = i % 2 === 0 ? -1 : 1;
         this.highway.getPointAt(dist, this._p);
         this.highway.getRightAt(dist, this._r);
-        const lat = side * (halfRoad + 1.85);
+        const lat = side * (halfRoad + 1.9);
         this._dummy.position.set(
           this._p.x + this._r.x * lat,
-          this._p.y + 0.25,
+          this._p.y + 0.4,
           this._p.z + this._r.z * lat
         );
-        this._dummy.rotation.set(0, 0, side * 0.12);
+        this._dummy.rotation.set(0, 0, side * 0.08);
         this._dummy.scale.set(1, 1, 1);
         this._dummy.updateMatrix();
         chunk.flares.setMatrixAt(i, this._dummy.matrix);
       }
       chunk.flares.instanceMatrix.needsUpdate = true;
+    }
+
+    // Glowing molten lava channels running outside the guardrails (OP-04 Ashen Caldera)
+    chunk.lavaStrips.visible = isVolcanic;
+    if (isVolcanic) {
+      const perSideLava = LAVA_STRIPS_PER_CHUNK / 2;
+      let lIdx = 0;
+      for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+        const side = sideIdx === 0 ? -1 : 1;
+        for (let i = 0; i < perSideLava; i++) {
+          const dist = startDist + ((i + 0.5) / perSideLava) * CHUNK_LENGTH;
+          this.highway.getPointAt(dist, this._p);
+          this.highway.getTangentAt(dist, this._t);
+          this.highway.getRightAt(dist, this._r);
+
+          const lat = side * (halfRoad + 3.4 + Math.sin(dist * 0.08) * 0.5);
+          this._dummy.position.set(
+            this._p.x + this._r.x * lat,
+            this._p.y - 0.14,
+            this._p.z + this._r.z * lat
+          );
+          this._dummy.lookAt(
+            this._dummy.position.x + this._t.x,
+            this._dummy.position.y + this._t.y,
+            this._dummy.position.z + this._t.z
+          );
+          this._dummy.scale.set(0.85 + hash2D(chunkIndex * 11 + sideIdx, i) * 0.7, 1, 1.05);
+          this._dummy.updateMatrix();
+          chunk.lavaStrips.setMatrixAt(lIdx++, this._dummy.matrix);
+        }
+      }
+      chunk.lavaStrips.instanceMatrix.needsUpdate = true;
+    }
+
+    // Jagged obsidian dragon's-teeth roadside formations (OP-04 Ashen Caldera)
+    chunk.dragonsTeeth.visible = isVolcanic;
+    if (isVolcanic) {
+      for (let i = 0; i < DRAGONS_TEETH_PER_CHUNK; i++) {
+        const dist = startDist + ((i + 0.5) / DRAGONS_TEETH_PER_CHUNK) * CHUNK_LENGTH;
+        const side = i % 2 === 0 ? -1 : 1;
+        this.highway.getPointAt(dist, this._p);
+        this.highway.getRightAt(dist, this._r);
+        const h = hash2D(chunkIndex * 29 + i, 5.1);
+        const lat = side * (halfRoad + 2.3 + h * 1.4);
+        this._dummy.position.set(
+          this._p.x + this._r.x * lat,
+          this._p.y - 0.15,
+          this._p.z + this._r.z * lat
+        );
+        this._dummy.rotation.set((h - 0.5) * 0.25, h * Math.PI * 2, side * -0.18);
+        this._dummy.scale.set(0.9 + h * 0.7, 0.8 + h * 1.1, 0.9 + h * 0.6);
+        this._dummy.updateMatrix();
+        chunk.dragonsTeeth.setMatrixAt(i, this._dummy.matrix);
+      }
+      chunk.dragonsTeeth.instanceMatrix.needsUpdate = true;
     }
 
     const towerDist = startDist + CHUNK_LENGTH * 0.72;
@@ -1297,6 +1446,7 @@ export class CanyonPool {
       chunk.rightWallMesh.geometry.dispose();
       this.scene.remove(chunk.group);
     }
+    this.scene.remove(this.gantryLights[0], this.gantryLights[1]);
     this.scene.remove(this.dustPoints);
     this.dustPoints.geometry.dispose();
     (this.dustPoints.material as THREE.Material).dispose();
@@ -1308,6 +1458,8 @@ export class CanyonPool {
     this.markerGeo.dispose();
     this.milepostGeo.dispose();
     this.flareGeo.dispose();
+    this.lavaGeo.dispose();
+    this.toothGeo.dispose();
     this.scrubGeo.dispose();
     this.dashGeo.dispose();
     this.roadMat.dispose();
@@ -1319,6 +1471,8 @@ export class CanyonPool {
     this.markerMat.dispose();
     this.milepostMat.dispose();
     this.flareMat.dispose();
+    this.lavaMat.dispose();
+    this.obsidianMat.dispose();
     this.gantryBeaconMat.dispose();
     this.scrubMat.dispose();
     this.dashMat.dispose();

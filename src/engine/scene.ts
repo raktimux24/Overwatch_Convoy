@@ -106,62 +106,62 @@ const BIOME_SPECS: Record<ScenarioId, BiomeLightingSpec> = {
     envSunColor: [3.2, 3.8, 4.2],
   },
   night_corridor: {
-    background: 0x0f1b2e,
-    fogColor: 0x16243a,
-    fogDensity: 0.00105,
-    topColor: 0x081124,
-    midColor: 0x142440,
-    horizonColor: 0x2c4770,
-    sunGlowColor: 0xc2dfff,
-    mesaColor: 0x132036,
-    cloudDark: 0x192a47,
-    cloudLit: 0x5c82b8,
+    background: 0x122238,
+    fogColor: 0x1a2c47,
+    fogDensity: 0.00072,
+    topColor: 0x091429,
+    midColor: 0x182d4f,
+    horizonColor: 0x355585,
+    sunGlowColor: 0xd0e8ff,
+    mesaColor: 0x172740,
+    cloudDark: 0x1f3457,
+    cloudLit: 0x6f98cf,
     starIntensity: 2.3,
-    sunColor: 0xa8ccff,
-    sunIntensity: 2.05,
-    hemiSky: 0x4e74a8,
-    hemiGround: 0x28384e,
-    hemiIntensity: 1.45,
-    ambientColor: 0x2c405c,
-    ambientIntensity: 0.60,
-    rimColor: 0x86b4eb,
-    rimIntensity: 0.85,
-    exposure: 1.18,
-    bloomStrength: 0.54,
-    bloomThreshold: 0.76,
-    envZenith: 0x142542,
-    envHorizon: 0x42689c,
-    envGround: 0x1d2b40,
-    envSunColor: [3.2, 4.0, 5.2],
+    sunColor: 0xb8d8ff,
+    sunIntensity: 2.60,
+    hemiSky: 0x5f88bf,
+    hemiGround: 0x344863,
+    hemiIntensity: 1.78,
+    ambientColor: 0x385275,
+    ambientIntensity: 0.76,
+    rimColor: 0x9cc4f5,
+    rimIntensity: 1.0,
+    exposure: 1.26,
+    bloomStrength: 0.50,
+    bloomThreshold: 0.78,
+    envZenith: 0x1a3052,
+    envHorizon: 0x527db5,
+    envGround: 0x263852,
+    envSunColor: [3.6, 4.4, 5.5],
   },
   volcanic_caldera: {
-    background: 0x1e0e0a,
-    fogColor: 0x381911,
-    fogDensity: 0.00128,
-    topColor: 0x140807,
-    midColor: 0x38150f,
-    horizonColor: 0xc2481a,
-    sunGlowColor: 0xff7b29,
-    mesaColor: 0x170b09,
-    cloudDark: 0x29120e,
-    cloudLit: 0xe65b22,
+    background: 0x3b1d14,
+    fogColor: 0x4a2419,
+    fogDensity: 0.00076,
+    topColor: 0x26100c,
+    midColor: 0x542216,
+    horizonColor: 0xe66524,
+    sunGlowColor: 0xffa64d,
+    mesaColor: 0x29130e,
+    cloudDark: 0x451f17,
+    cloudLit: 0xff8238,
     starIntensity: 0.0,
-    sunColor: 0xff823a,
-    sunIntensity: 2.65,
-    hemiSky: 0x8a3b22,
-    hemiGround: 0xc44816,
-    hemiIntensity: 1.38,
-    ambientColor: 0x3d1c14,
-    ambientIntensity: 0.44,
-    rimColor: 0xff621f,
-    rimIntensity: 0.72,
-    exposure: 1.15,
-    bloomStrength: 0.58,
-    bloomThreshold: 0.74,
-    envZenith: 0x1f0b08,
-    envHorizon: 0xc44b1c,
-    envGround: 0x6b220d,
-    envSunColor: [4.8, 1.9, 0.7],
+    sunColor: 0xffad66,
+    sunIntensity: 3.4,
+    hemiSky: 0xe07840,
+    hemiGround: 0xff6a1f,
+    hemiIntensity: 1.80,
+    ambientColor: 0x663829,
+    ambientIntensity: 0.72,
+    rimColor: 0xffa052,
+    rimIntensity: 1.0,
+    exposure: 1.26,
+    bloomStrength: 0.50,
+    bloomThreshold: 0.78,
+    envZenith: 0x3d1911,
+    envHorizon: 0xe86b2a,
+    envGround: 0x993814,
+    envSunColor: [5.0, 2.8, 1.3],
   },
 };
 
@@ -249,6 +249,7 @@ function createBiomeSkyDome(spec: BiomeLightingSpec): {
     cloudLit: { value: new THREE.Color(spec.cloudLit) },
     starIntensity: { value: spec.starIntensity },
     moonMode: { value: 0.0 },
+    volcanicMode: { value: 0.0 },
     sunDir: { value: new THREE.Vector3(-0.62, 0.17, -0.77).normalize() },
     uTime: { value: 0 },
   };
@@ -275,6 +276,7 @@ function createBiomeSkyDome(spec: BiomeLightingSpec): {
       uniform vec3 cloudLit;
       uniform float starIntensity;
       uniform float moonMode;
+      uniform float volcanicMode;
       uniform vec3 sunDir;
       uniform float uTime;
       varying vec3 vWorldDir;
@@ -321,6 +323,12 @@ function createBiomeSkyDome(spec: BiomeLightingSpec): {
           col += sunGlowColor * pow(moonDot, 8.0) * 0.45;
           col += vec3(0.76, 0.89, 1.0) * pow(moonDot, 48.0) * 0.65;
           col += vec3(1.15, 1.25, 1.38) * moonDisc;
+        } else if (volcanicMode > 0.5) {
+          // Glowing volcanic caldera magma corona & rising incandescent ash plume on horizon
+          col += vec3(1.0, 0.46, 0.14) * pow(sunDot, 4.0) * 0.55;
+          col += vec3(1.0, 0.74, 0.34) * pow(sunDot, 22.0) * 0.65;
+          float calderaBand = exp(-abs(dir.y - 0.04) * 16.0);
+          col += vec3(1.0, 0.42, 0.10) * calderaBand * (0.45 + 0.55 * pow(sunDot, 2.0));
         } else {
           col += sunGlowColor * pow(sunDot, 6.0) * 0.42;
           col += sunGlowColor * pow(sunDot, 42.0) * 0.50;
@@ -479,6 +487,7 @@ export function createGameScene(container: HTMLElement): GameSceneHandle {
     (skyUniforms.cloudLit.value as THREE.Color).setHex(spec.cloudLit);
     skyUniforms.starIntensity.value = spec.starIntensity;
     skyUniforms.moonMode.value = scenario === 'night_corridor' ? 1.0 : 0.0;
+    skyUniforms.volcanicMode.value = scenario === 'volcanic_caldera' ? 1.0 : 0.0;
 
     sunLight.color.setHex(spec.sunColor);
     sunLight.intensity = spec.sunIntensity;

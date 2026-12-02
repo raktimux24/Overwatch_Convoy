@@ -86,21 +86,21 @@ const CLIFF_PALETTES: Record<ScenarioId, CliffBiomePalette> = {
   },
   night_corridor: {
     seed: 6229,
-    base: '#4e5d75',
-    bands: ['#6a7d99', '#3d4a61', '#7d92b0', '#313d52', '#5b6c87', '#46546b'],
-    seamColor: 'rgba(18, 25, 40, 0.55)',
-    speckLight: 'rgba(188, 214, 248, 0.24)',
-    speckDark: 'rgba(14, 20, 34, 0.28)',
-    crackColor: 'rgba(16, 22, 36, 0.55)',
+    base: '#5d6f8c',
+    bands: ['#849bbf', '#485873', '#9bb2d6', '#3a4861', '#7085a8', '#526380'],
+    seamColor: 'rgba(18, 26, 42, 0.52)',
+    speckLight: 'rgba(205, 226, 255, 0.28)',
+    speckDark: 'rgba(16, 24, 40, 0.26)',
+    crackColor: 'rgba(18, 26, 42, 0.52)',
   },
   volcanic_caldera: {
     seed: 7331,
-    base: '#2e2624',
-    bands: ['#3f3330', '#231c1b', '#523b34', '#1a1514', '#472d24', '#332826'],
-    seamColor: 'rgba(18, 10, 8, 0.6)',
-    speckLight: 'rgba(140, 95, 75, 0.15)',
-    speckDark: 'rgba(10, 8, 8, 0.32)',
-    crackColor: 'rgba(255, 106, 26, 0.72)',
+    base: '#4a4547',
+    bands: ['#615a5c', '#3b3638', '#736866', '#312c2e', '#594b47', '#474143'],
+    seamColor: 'rgba(22, 16, 15, 0.58)',
+    speckLight: 'rgba(190, 148, 125, 0.22)',
+    speckDark: 'rgba(14, 11, 11, 0.30)',
+    crackColor: 'rgba(255, 142, 42, 0.88)',
     moltenVeins: true,
   },
 };
@@ -245,9 +245,9 @@ export function getRoadTextureSet(scenario: ScenarioId): PBRTextureSet {
     scenario === 'arctic_ridge'
       ? '#38404a'
       : scenario === 'night_corridor'
-        ? '#3f4a5c'
+        ? '#4c586e'
         : scenario === 'volcanic_caldera'
-          ? '#322d2d'
+          ? '#585c63'
           : '#434850';
 
   dCtx.fillStyle = baseHex;
@@ -275,14 +275,14 @@ export function getRoadTextureSet(scenario: ScenarioId): PBRTextureSet {
     dCtx.strokeRect(px, py, pw, ph);
   }
 
-  // Biome-specific shoulder drift (ochre dust, alpine snow, dark soot, or basalt ash)
+  // Biome-specific shoulder drift (ochre dust, alpine snow, silver-slate, or warm volcanic ash)
   const shoulderRGBA =
     scenario === 'arctic_ridge'
       ? ['rgba(225, 240, 252, 0.78)', 'rgba(225, 240, 252, 0.0)']
       : scenario === 'night_corridor'
-        ? ['rgba(54, 68, 92, 0.45)', 'rgba(54, 68, 92, 0.0)']
+        ? ['rgba(120, 145, 185, 0.55)', 'rgba(120, 145, 185, 0.0)']
         : scenario === 'volcanic_caldera'
-          ? ['rgba(82, 52, 42, 0.65)', 'rgba(82, 52, 42, 0.0)']
+          ? ['rgba(155, 132, 118, 0.62)', 'rgba(155, 132, 118, 0.0)']
           : ['rgba(176, 120, 80, 0.62)', 'rgba(176, 120, 80, 0.0)'];
 
   const leftDust = dCtx.createLinearGradient(0, 0, size * 0.2, 0);
@@ -308,12 +308,12 @@ export function getRoadTextureSet(scenario: ScenarioId): PBRTextureSet {
     dCtx.fillRect(tx - 26, 0, 52, size);
   }
 
-  // Crisp solid white shoulder lines (extra bright & reflective in night_corridor)
-  dCtx.fillStyle =
-    scenario === 'night_corridor'
-      ? 'rgba(248, 252, 255, 0.98)'
-      : 'rgba(238, 236, 228, 0.88)';
-  const lineW = scenario === 'night_corridor' ? 11 : 8;
+  // Crisp solid white shoulder lines (extra bright & reflective in night_corridor and volcanic_caldera)
+  const highContrastLines = scenario === 'night_corridor' || scenario === 'volcanic_caldera';
+  dCtx.fillStyle = highContrastLines
+    ? 'rgba(250, 252, 255, 0.98)'
+    : 'rgba(238, 236, 228, 0.88)';
+  const lineW = highContrastLines ? 11 : 8;
   dCtx.fillRect(size * 0.072, 0, lineW, size);
   dCtx.fillRect(size * 0.928 - lineW, 0, lineW, size);
 

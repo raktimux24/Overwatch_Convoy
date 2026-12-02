@@ -82,6 +82,7 @@ function bootstrap(): void {
     difficulty: 'standard',
     scopeMode: 'toggle',
     masterVolume: 0.85,
+    muted: false,
     scenario: 'canyon_dusk',
     rifle: 'm24_tactical',
   };
@@ -192,7 +193,7 @@ function bootstrap(): void {
       if (isWeakPointKill) {
         weakPointKills++;
       }
-      if (enemyType === 'spotter') {
+      if (enemyType === 'spotter' || enemyType === 'soldier' || enemyType === 'atgm') {
         spottersEliminated++;
       } else {
         vehiclesDestroyed++;
@@ -208,6 +209,9 @@ function bootstrap(): void {
     },
     onRpgLockWarning: (urgency) => {
       sound.playRpgLockWarning(urgency);
+    },
+    onMissileLockWarning: (urgency) => {
+      sound.playMissileLockWarning(urgency);
     },
     onPileup: () => {
       timeDilationTimer = TIME_DILATION_DURATION;
@@ -379,6 +383,7 @@ function bootstrap(): void {
     blurActiveElement();
     sound.init();
     sound.setMasterVolume(settings.masterVolume);
+    sound.setMuted(Boolean(settings.muted));
     sound.setScenario(settings.scenario);
     sound.startAmbience();
     sound.setCombatIntensity(0.4);
@@ -489,6 +494,7 @@ function bootstrap(): void {
         settings = { ...nextSettings };
 
         sound.setMasterVolume(settings.masterVolume);
+        sound.setMuted(Boolean(settings.muted));
         hud.setDifficulty(settings.difficulty);
 
         if (scenarioChanged && phase !== 'playing') {
@@ -512,6 +518,8 @@ function bootstrap(): void {
   syncPointerLockHud();
   applyScenario(settings.scenario);
   applyRifle(settings.rifle);
+  sound.setMasterVolume(settings.masterVolume);
+  sound.setMuted(Boolean(settings.muted));
   sound.setCombatIntensity(0.15);
   menus.showStartScreen();
 
@@ -638,10 +646,27 @@ function bootstrap(): void {
   });
 
   window.addEventListener('mousedown', (e) => {
+    if (phase === 'menu') {
+      // Initialize preview/ambient menu audio on first click ONLY if not muted and not clicking mute btn
+      const targetEl = e.target as HTMLElement | null;
+      if (
+        !settings.muted &&
+        !targetEl?.closest('[data-ref="start-mute-btn"]') &&
+        !targetEl?.closest('[data-ref="pause-mute-btn"]')
+      ) {
+        sound.init();
+        sound.setMasterVolume(settings.masterVolume);
+        sound.setMuted(false);
+        sound.startAmbience();
+      }
+      return;
+    }
+
     if (phase !== 'playing') return;
     if ((e.target as HTMLElement | null)?.closest('.ow-menu-card')) return;
 
     sound.init();
+    sound.setMuted(Boolean(settings.muted));
 
     if (e.button === 0) {
       // NEVER swallow Left-Click: always fire immediately, even while zoomed or unlocked
@@ -682,7 +707,9 @@ function bootstrap(): void {
   window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyM' && !e.repeat) {
       sound.init();
-      sound.toggleMusicMute();
+      const nextMuted = sound.toggleMute();
+      settings = { ...settings, muted: nextMuted };
+      menus.updateSettings({ muted: nextMuted });
       return;
     }
 
@@ -902,7 +929,7 @@ function bootstrap(): void {
       const convoyDamageRatio = 1 - totalHp / Math.max(1, totalMaxHp);
       let maxRpgUrgency = 0;
       for (const t of threats) {
-        if (t.type === 'rpg' && t.urgency > maxRpgUrgency) {
+        if ((t.type === 'rpg' || t.type === 'missile') && t.urgency > maxRpgUrgency) {
           maxRpgUrgency = t.urgency;
         }
       }
